@@ -1,0 +1,3 @@
+kind: Added
+body: Added support for Spock 5.0.15, which fixes standby slot copies staying temporary on an idle primary and losing them at promotion. The chart needs no configuration changes; the standby docs now note that the `pg_log_standby_snapshot()` workaround is only needed on Spock 5.0.14
+time: 2026-11-30T00:00:00.000000+00:00

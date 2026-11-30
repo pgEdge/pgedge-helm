@@ -113,10 +113,9 @@ func spockSlotNames(k *kube.Kubectl, pod string) ([]string, error) {
 // works around a known issue in Spock 5.0.14, where a copy can stay
 // temporary on an idle primary even after it has caught up: the call writes
 // a little WAL that the subscribers confirm, which moves the primary's slot
-// forward and lets the copy become permanent.
-//
-// TODO: drop the pg_log_standby_snapshot() call once the chart's default
-// image ships a Spock release that fixes the idle-primary issue.
+// forward and lets the copy become permanent. Spock 5.0.15 fixes the issue;
+// the call is kept so the test still passes when POSTGRES_IMAGE pins Spock
+// 5.0.14, and it is harmless on 5.0.15 and later.
 func waitForStandbySlotSync(t *testing.T, k *kube.Kubectl, syncs []standbySlotSync, timeout time.Duration) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
