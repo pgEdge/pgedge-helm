@@ -24,7 +24,8 @@ import (
 //
 // Repeated promotions are the risky case with Spock 5.0.14: after each one
 // the old primary comes back as a standby whose slot copies have to go
-// through the temporary stage again before it can safely be promoted.
+// through the temporary stage again before it can safely be promoted. Spock
+// 5.0.15 makes new copies permanent sooner; the test covers both releases.
 func TestFailoverAndSwitchover(t *testing.T) {
 	t.Cleanup(func() { uninstallChart(t) })
 	installChart(t, "distributed-2node-2instance-values.yaml")
