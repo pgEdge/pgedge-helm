@@ -73,6 +73,7 @@ jobs:
         uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
         with:
           version: v0.27.0
+          kubectl_version: v1.35.0
           install_only: true
           ignore_failed_clean: true
 
@@ -120,6 +121,7 @@ jobs:
         uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
         with:
           version: v0.27.0
+          kubectl_version: v1.35.0
           install_only: true
           ignore_failed_clean: true
 
