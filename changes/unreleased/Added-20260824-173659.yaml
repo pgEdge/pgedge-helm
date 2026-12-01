@@ -1,0 +1,3 @@
+kind: Added
+body: Added a `SECURITY.md` security policy to the repository describing how to report vulnerabilities privately, which releases receive security fixes, and where pgEdge publishes advisories (#67)
+time: 2026-08-24T17:36:59.000000+00:00
