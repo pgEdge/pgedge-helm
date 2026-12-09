@@ -5,6 +5,24 @@ All notable changes to pgEdge Helm will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## v1.2.0 - 2026-12-01
+
+### Added
+
+- Added a `SECURITY.md` security policy to the repository describing how to report vulnerabilities privately, which releases receive security fixes, and where pgEdge publishes advisories (#67)
+- Added support for Spock 5.0.14 (PostgreSQL 16.16, 17.12, and 18.7). The chart now sets `spock.failover_slots_database` to the Spock database by default, and documents that a standby should only be promoted once its Spock slot copies are permanent (#74)
+- Added support for Spock 5.0.15, which fixes standby slot copies staying temporary on an idle primary, so new copies become permanent sooner and are less likely to be lost at promotion. A standby promoted before its copies exist and are permanent can still lose them, so check slot readiness before promoting as described in the standby docs. The chart needs no configuration changes; the `pg_log_standby_snapshot()` workaround is only needed on Spock 5.0.14 (#83)
+
+### Fixed
+
+- Fixed init-spock using the wrong replication slot names when node names are long, which made upgrades drop and recreate healthy subscriptions and left replication from existing nodes to a newly added node broken. init-spock now gets the slot names from Spock instead of working them out itself (#78)
+- Fixed init-spock dropping Spock replication slots and origins that belong to other databases on the same server during upgrades and resets. It now only touches slots and origins of the database it manages (#77)
+- Fixed init-spock leaving a subscription down when Postgres has invalidated its provider replication slot, for example after max_slot_wal_keep_size or idle_replication_slot_timeout. It now recreates the subscription and its slot, as it already did for a missing slot (#79)
+
+### Security
+
+- Updated Go and Go module dependencies in the init-spock job (pgedge-helm-utils image) to address security vulnerabilities (#71, #73)
+
 ## v1.1.0 - 2026-08-12
 
 ### Added
