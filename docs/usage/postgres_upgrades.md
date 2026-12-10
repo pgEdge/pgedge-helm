@@ -42,8 +42,8 @@ For Postgres major version upgrades, this chart supports two strategies:
     PostgreSQL 19 requires CloudNativePG 1.30 or later. Before you upgrade any node to Postgres 19 with either strategy, check which operator version you are running:
 
     ```shell
-    kubectl get deployment -n cnpg-system cnpg-controller-manager \
-      -o jsonpath='{.spec.template.spec.containers[0].image}'
+    kubectl get deployment -n cnpg-system -l app.kubernetes.io/name=cloudnative-pg \
+      -o jsonpath='{.items[0].spec.template.spec.containers[0].image}'
     ```
 
     If it is older than 1.30, upgrade the operator first:
