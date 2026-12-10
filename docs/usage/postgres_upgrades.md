@@ -37,6 +37,24 @@ For Postgres major version upgrades, this chart supports two strategies:
 - Using Spock to bootstrap new nodes with a new major version.
 - Performing an in-place upgrade via CloudNativePG to a new major version.
 
+!!! note
+
+    PostgreSQL 19 requires CloudNativePG 1.30 or later. Before you upgrade any node to Postgres 19 with either strategy, check which operator version you are running:
+
+    ```shell
+    kubectl get deployment -n cnpg-system cnpg-controller-manager \
+      -o jsonpath='{.spec.template.spec.containers[0].image}'
+    ```
+
+    If it is older than 1.30, upgrade the operator first:
+
+    ```shell
+    helm repo update
+    helm upgrade cnpg pgedge/cloudnative-pg --namespace cnpg-system
+    ```
+
+    Upgrading the operator can trigger a rolling restart of the Postgres pods on your existing nodes. See the CloudNativePG [upgrade documentation](https://cloudnative-pg.io/docs/1.30/installation_upgrade/#upgrades) for details.
+
 Both approaches require stopping all writes from your applications to existing nodes in order to ensure data remains aligned during the upgrade process.
 
 In addition to stopping writes from your applications, you should also ensure that outstanding writes have been replicated to all existing nodes before performing an upgrade.
