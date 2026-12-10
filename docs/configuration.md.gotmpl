@@ -70,7 +70,7 @@ For more information about configuring CloudNativePG, see the [CloudNativePG doc
 
 ## Users and authentication
 
-The chart creates several PostgreSQL roles, each with a specific purpose. Role management is built on top of CloudNativePG's [PostgreSQL Role Management roles](https://cloudnative-pg.io/docs/1.29/declarative_role_management) and [Bootstrap](https://cloudnative-pg.io/docs/1.29/bootstrap/) configuration.
+The chart creates several PostgreSQL roles, each with a specific purpose. Role management is built on top of CloudNativePG's [PostgreSQL Role Management roles](https://cloudnative-pg.io/docs/1.30/declarative_role_management) and [Bootstrap](https://cloudnative-pg.io/docs/1.30/bootstrap/) configuration.
 
 | Role | Purpose | Authentication | Configurable |
 |------|---------|---------------|--------------|
