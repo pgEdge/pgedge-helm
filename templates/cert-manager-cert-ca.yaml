@@ -133,11 +133,11 @@ spec:
 {{- /* Server certificates, signed by the same CA so that Spock and init-spock
        can verify each node with sslmode=verify-full. External nodes get one
        too, to copy to the cluster that runs them along with the client
-       certificates. Skipped for nodes whose clusterSpec already names a server
-       certificate. */}}
+       certificates. Skipped for nodes whose clusterSpec already configures server
+       TLS. */}}
 {{- range $node := concat .Values.pgEdge.nodes (default list .Values.pgEdge.externalNodes) }}
 {{- $spec := mergeOverwrite (deepCopy $.Values.pgEdge.clusterSpec) (default dict $node.clusterSpec) }}
-{{- if not (dig "certificates" "serverTLSSecret" "" $spec) }}
+{{- if not (or (dig "certificates" "serverTLSSecret" "" $spec) (dig "certificates" "serverCASecret" "" $spec)) }}
 {{- $cluster := printf "%s-%s" $.Values.pgEdge.appName $node.name }}
 {{- $dns := list }}
 {{- $ips := list }}

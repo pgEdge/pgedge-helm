@@ -44,26 +44,7 @@ func TestServerCertPerNode(t *testing.T) {
 
 	for _, node := range []string{"n1", "n2", "n3"} {
 		cluster := "pgedge-" + node
-		cert := findByKindAndName(objects, "Certificate", cluster+"-server-cert")
-		if cert == nil {
-			t.Fatalf("no server Certificate for %s", node)
-		}
-		if got := getNestedString(cert, "spec", "issuerRef", "name"); got != "client-ca-issuer" {
-			t.Errorf("%s: issuer %q, want client-ca-issuer", node, got)
-		}
-		if got := getNestedString(cert, "spec", "secretName"); got != cluster+"-server-cert" {
-			t.Errorf("%s: secretName %q", node, got)
-		}
-		usages, _, _ := unstructured.NestedStringSlice(cert.Object, "spec", "usages")
-		if !slices.Equal(usages, []string{"server auth"}) {
-			t.Errorf("%s: usages %v, want [server auth]", node, usages)
-		}
-		dns, _, _ := unstructured.NestedStringSlice(cert.Object, "spec", "dnsNames")
-		for _, want := range []string{cluster + "-rw", cluster + "-rw.default.svc", cluster + "-ro", cluster + "-r"} {
-			if !slices.Contains(dns, want) {
-				t.Errorf("%s: dnsNames %v missing %s", node, dns, want)
-			}
-		}
+		assertServerCert(t, objects, cluster)
 
 		c := findByKindAndName(objects, "Cluster", cluster)
 		if got := getNestedString(c, "spec", "certificates", "serverTLSSecret"); got != cluster+"-server-cert" {
@@ -71,6 +52,31 @@ func TestServerCertPerNode(t *testing.T) {
 		}
 		if got := getNestedString(c, "spec", "certificates", "serverCASecret"); got != "client-ca-key-pair" {
 			t.Errorf("%s: serverCASecret %q, want client-ca-key-pair", node, got)
+		}
+	}
+}
+
+// assertServerCert checks the chart's server Certificate for a cluster.
+func assertServerCert(t *testing.T, objects []unstructured.Unstructured, cluster string) {
+	t.Helper()
+	cert := findByKindAndName(objects, "Certificate", cluster+"-server-cert")
+	if cert == nil {
+		t.Fatalf("no server Certificate for %s", cluster)
+	}
+	if got := getNestedString(cert, "spec", "issuerRef", "name"); got != "client-ca-issuer" {
+		t.Errorf("%s: issuer %q, want client-ca-issuer", cluster, got)
+	}
+	if got := getNestedString(cert, "spec", "secretName"); got != cluster+"-server-cert" {
+		t.Errorf("%s: secretName %q", cluster, got)
+	}
+	usages, _, _ := unstructured.NestedStringSlice(cert.Object, "spec", "usages")
+	if !slices.Equal(usages, []string{"server auth"}) {
+		t.Errorf("%s: usages %v, want [server auth]", cluster, usages)
+	}
+	dns, _, _ := unstructured.NestedStringSlice(cert.Object, "spec", "dnsNames")
+	for _, want := range []string{cluster + "-rw", cluster + "-rw.default.svc", cluster + "-ro", cluster + "-r"} {
+		if !slices.Contains(dns, want) {
+			t.Errorf("%s: dnsNames %v missing %s", cluster, dns, want)
 		}
 	}
 }
@@ -119,6 +125,19 @@ func TestServerCertIPHostnameAndOverride(t *testing.T) {
 	}
 	if got := getNestedString(c, "spec", "certificates", "serverCASecret"); got != "my-server-ca" {
 		t.Errorf("n2 serverCASecret %q, want my-server-ca", got)
+	}
+
+	// n3 sets only serverCASecret, so its server TLS is left to the user and
+	// CloudNativePG, and the chart issues nothing for it.
+	if findByKindAndName(objects, "Certificate", "pgedge-n3-server-cert") != nil {
+		t.Error("expected no server Certificate for n3, which sets serverCASecret")
+	}
+	c = findByKindAndName(objects, "Cluster", "pgedge-n3")
+	if got := getNestedString(c, "spec", "certificates", "serverCASecret"); got != "my-n3-server-ca" {
+		t.Errorf("n3 serverCASecret %q, want my-n3-server-ca", got)
+	}
+	if got := getNestedString(c, "spec", "certificates", "serverTLSSecret"); got != "" {
+		t.Errorf("n3 serverTLSSecret %q, want unset", got)
 	}
 }
 

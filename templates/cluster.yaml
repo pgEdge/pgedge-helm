@@ -50,11 +50,12 @@
 {{- end -}}
 
 {{- /* Serve a certificate signed by the chart's CA, so peers can verify this
-       node with sslmode=verify-full, unless the user configured one */ -}}
+       node with sslmode=verify-full, unless the user configured server TLS
+       (either setting) themselves */ -}}
 {{- if not (hasKey $merged "certificates") -}}
   {{- $_ := set $merged "certificates" (dict) -}}
 {{- end -}}
-{{- if not $merged.certificates.serverTLSSecret -}}
+{{- if not (or $merged.certificates.serverTLSSecret $merged.certificates.serverCASecret) -}}
   {{- $_ := set $merged.certificates "serverTLSSecret" (printf "%s-%s-server-cert" $.Values.pgEdge.appName $node.name) -}}
   {{- $_ := set $merged.certificates "serverCASecret" ($merged.certificates.clientCASecret | default "client-ca-key-pair") -}}
 {{- end -}}
