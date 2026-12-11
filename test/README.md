@@ -119,6 +119,16 @@ make -C test test-all \
 
 The image in use is printed at test startup under `POSTGRES_IMAGE`. If not set, `(chart default)` is shown.
 
+## Go Linting
+
+CI runs `gofmt` and [golangci-lint](https://golangci-lint.run/) on every pull request and push to `main`. The linter configuration is in `.golangci.yml` at the repository root. Run the same checks locally from the repository root:
+
+```shell
+make install-golangci-lint   # once; or `brew install golangci-lint`
+make lint                    # gofmt check + golangci-lint
+make fmt                     # rewrite files with gofmt
+```
+
 ## Chart Testing (ct)
 
 [chart-testing](https://github.com/helm/chart-testing) is used for basic chart lint and install/upgrade testing. These targets require a kind cluster.

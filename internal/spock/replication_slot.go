@@ -76,7 +76,7 @@ func (r *ReplicationSlot) Delete(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("begin delete tx for slot %s: %w", r.slotName(), err)
 	}
-	defer tx.Rollback(ctx)
+	defer func() { _ = tx.Rollback(ctx) }() // no-op after Commit
 
 	// Terminate active walsender — pg_drop_replication_slot fails on active slots.
 	_, err = tx.Exec(ctx, `

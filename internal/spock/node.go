@@ -65,7 +65,7 @@ func (n *SpockNode) Create(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("begin tx on %s: %w", n.node.Name, err)
 	}
-	defer tx.Rollback(ctx)
+	defer func() { _ = tx.Rollback(ctx) }() // no-op after Commit
 
 	dsn := fmt.Sprintf("host=%s dbname=%s user=%s %s port=5432",
 		n.node.Hostname, n.dbName, n.pgedgeUser, sslSettings)
@@ -110,7 +110,7 @@ func (n *SpockNode) deleteOne(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("begin delete tx on %s: %w", n.node.Name, err)
 	}
-	defer tx.Rollback(ctx)
+	defer func() { _ = tx.Rollback(ctx) }() // no-op after Commit
 
 	_, err = tx.Exec(ctx, `SELECT spock.repair_mode('True')`)
 	if err != nil {

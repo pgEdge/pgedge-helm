@@ -10,7 +10,7 @@ BUILDX_BUILDER ?= pgedge-helm-builder
 
 .PHONY: setup
 setup:
-	brew install helm chart-testing yamllint kind go changie
+	brew install helm chart-testing yamllint kind go changie golangci-lint
 
 .PHONY: buildx-init
 buildx-init:
@@ -97,6 +97,32 @@ endif
 	@echo "Next major version: $(shell $(changie) next major)"
 	@echo "Next minor version: $(shell $(changie) next minor)"
 	@echo "Next patch version: $(shell $(changie) next patch)"
+
+# ---- Lint ----
+# Same checks as the `lint` job in .github/workflows/test.yaml. Configuration
+# lives in .golangci.yml.
+
+GOLANGCI_LINT_VERSION ?= v2.15.0
+GOLANGCI_LINT ?= $(shell command -v golangci-lint 2> /dev/null || echo "$(shell go env GOPATH)/bin/golangci-lint")
+
+.PHONY: install-golangci-lint
+install-golangci-lint:
+	go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@$(GOLANGCI_LINT_VERSION)
+
+.PHONY: fmt-check
+fmt-check:
+	@unformatted=$$(gofmt -l $$(git ls-files '*.go')); \
+	if [ -n "$$unformatted" ]; then \
+		echo "These files need gofmt (run 'make fmt'):"; echo "$$unformatted"; exit 1; \
+	fi
+
+.PHONY: fmt
+fmt:
+	gofmt -w $$(git ls-files '*.go')
+
+.PHONY: lint
+lint: fmt-check
+	$(GOLANGCI_LINT) run ./...
 
 .PHONY: test-unit
 test-unit:

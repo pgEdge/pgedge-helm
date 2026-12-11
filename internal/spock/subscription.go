@@ -102,7 +102,7 @@ func (s *Subscription) Create(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("begin tx for subscription %s: %w", s.subName(), err)
 	}
-	defer tx.Rollback(ctx)
+	defer func() { _ = tx.Rollback(ctx) }() // no-op after Commit
 
 	dsn := fmt.Sprintf("host=%s dbname=%s user=%s %s port=5432",
 		s.src.Hostname, s.dbName, s.pgedgeUser, sslSettings)
@@ -173,7 +173,7 @@ func (s *Subscription) Update(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("begin tx for subscription update %s: %w", s.subName(), err)
 	}
-	defer tx.Rollback(ctx)
+	defer func() { _ = tx.Rollback(ctx) }() // no-op after Commit
 
 	_, err = tx.Exec(ctx, `SELECT spock.repair_mode('True')`)
 	if err != nil {
@@ -197,7 +197,7 @@ func (s *Subscription) Delete(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("begin delete tx for %s: %w", s.subName(), err)
 	}
-	defer tx.Rollback(ctx)
+	defer func() { _ = tx.Rollback(ctx) }() // no-op after Commit
 
 	_, err = tx.Exec(ctx, `SELECT spock.repair_mode('True')`)
 	if err != nil {
