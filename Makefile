@@ -111,7 +111,7 @@ install-golangci-lint:
 
 .PHONY: fmt-check
 fmt-check:
-	@unformatted=$$(gofmt -l $$(git ls-files '*.go')); \
+	@unformatted=$$(gofmt -l $$(git ls-files '*.go')) || exit $$?; \
 	if [ -n "$$unformatted" ]; then \
 		echo "These files need gofmt (run 'make fmt'):"; echo "$$unformatted"; exit 1; \
 	fi
