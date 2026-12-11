@@ -5,8 +5,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"hash/crc32"
 	"log/slog"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -26,6 +28,11 @@ type Subscription struct {
 	conn       *pgxpool.Pool // dst node's connection
 	status     resource.Status
 	extraDeps  []resource.Identifier
+
+	// Set by Refresh for an existing subscription.
+	enabled   bool
+	originIf  string // name of the provider interface the subscription uses
+	originDSN string
 }
 
 func NewSubscription(src, dst config.Node, dbName, pgedgeUser, slotName string, sync bool, conn *pgxpool.Pool, extraDeps ...resource.Identifier) *Subscription {
@@ -77,22 +84,33 @@ func (s *Subscription) Refresh(ctx context.Context) error {
 		return nil
 	}
 
-	// A disabled subscription that should be enabled triggers an update.
-	var isEnabled bool
-	err = s.conn.QueryRow(ctx,
-		"SELECT sub_enabled FROM spock.subscription WHERE sub_name = $1",
+	err = s.conn.QueryRow(ctx, `
+		SELECT s.sub_enabled, i.if_name, i.if_dsn
+		FROM spock.subscription s
+		JOIN spock.node_interface i ON i.if_id = s.sub_origin_if
+		WHERE s.sub_name = $1`,
 		s.subName(),
-	).Scan(&isEnabled)
+	).Scan(&s.enabled, &s.originIf, &s.originDSN)
 	if err != nil {
-		return fmt.Errorf("check subscription enabled %s: %w", s.subName(), err)
-	}
-	if !isEnabled {
-		s.status = resource.Status{Exists: true, NeedsUpdate: true, Reason: "subscription is disabled"}
-		return nil
+		return fmt.Errorf("inspect subscription %s: %w", s.subName(), err)
 	}
 
-	s.status = resource.Status{Exists: true}
+	switch {
+	case !s.enabled:
+		// A disabled subscription that should be enabled triggers an update.
+		s.status = resource.Status{Exists: true, NeedsUpdate: true, Reason: "subscription is disabled"}
+	case s.originDSN != s.dsn():
+		// For example, a subscription created before the chart verified
+		// server certificates, or after the provider's hostname changed.
+		s.status = resource.Status{Exists: true, NeedsUpdate: true, Reason: "provider connection string changed"}
+	default:
+		s.status = resource.Status{Exists: true}
+	}
 	return nil
+}
+
+func (s *Subscription) dsn() string {
+	return nodeDSN(s.src.Hostname, s.dbName, s.pgedgeUser)
 }
 
 func (s *Subscription) Status() resource.Status { return s.status }
@@ -104,8 +122,7 @@ func (s *Subscription) Create(ctx context.Context) error {
 	}
 	defer tx.Rollback(ctx)
 
-	dsn := fmt.Sprintf("host=%s dbname=%s user=%s %s port=5432",
-		s.src.Hostname, s.dbName, s.pgedgeUser, sslSettings)
+	dsn := s.dsn()
 
 	_, err = tx.Exec(ctx, `SELECT spock.repair_mode('True')`)
 	if err != nil {
@@ -180,15 +197,52 @@ func (s *Subscription) Update(ctx context.Context) error {
 		return fmt.Errorf("repair mode for subscription update %s: %w", s.subName(), err)
 	}
 
-	_, err = tx.Exec(ctx, `SELECT spock.sub_enable($1)`, s.subName())
-	if err != nil {
-		return fmt.Errorf("enable subscription %s: %w", s.subName(), err)
+	if s.originDSN != s.dsn() {
+		if err := s.switchInterface(ctx, tx); err != nil {
+			return err
+		}
+	}
+
+	if !s.enabled {
+		_, err = tx.Exec(ctx, `SELECT spock.sub_enable($1)`, s.subName())
+		if err != nil {
+			return fmt.Errorf("enable subscription %s: %w", s.subName(), err)
+		}
+		slog.Info("enabled subscription", "sub", s.subName())
 	}
 
 	if err := tx.Commit(ctx); err != nil {
 		return fmt.Errorf("commit subscription update %s: %w", s.subName(), err)
 	}
-	slog.Info("enabled subscription", "sub", s.subName())
+	return nil
+}
+
+// switchInterface points the subscription at a new provider interface with
+// the current connection string, then drops the old interface. Spock can't
+// change an interface's connection string in place.
+func (s *Subscription) switchInterface(ctx context.Context, tx pgx.Tx) error {
+	dsn := s.dsn()
+	ifName := fmt.Sprintf("if_%08x", crc32.ChecksumIEEE([]byte(dsn)))
+
+	_, err := tx.Exec(ctx, `
+		SELECT spock.node_add_interface($1, $2, $3)
+		WHERE NOT EXISTS (
+			SELECT 1 FROM spock.node_interface i
+			JOIN spock.node n ON n.node_id = i.if_nodeid
+			WHERE n.node_name = $1 AND i.if_name = $2
+		)`, s.src.Name, ifName, dsn)
+	if err != nil {
+		return fmt.Errorf("add interface %s for %s: %w", ifName, s.subName(), err)
+	}
+	_, err = tx.Exec(ctx, `SELECT spock.sub_alter_interface($1, $2)`, s.subName(), ifName)
+	if err != nil {
+		return fmt.Errorf("switch %s to interface %s: %w", s.subName(), ifName, err)
+	}
+	_, err = tx.Exec(ctx, `SELECT spock.node_drop_interface($1, $2)`, s.src.Name, s.originIf)
+	if err != nil {
+		return fmt.Errorf("drop old interface %s for %s: %w", s.originIf, s.subName(), err)
+	}
+	slog.Info("updated subscription connection string", "sub", s.subName(), "interface", ifName)
 	return nil
 }
 

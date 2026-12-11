@@ -6,7 +6,7 @@ Deploying across multiple Kubernetes clusters with pgEdge Distributed requires a
 
 **Network Connectivity:** We must ensure that pgEdge nodes can connect across Kubernetes clusters with cross-cluster DNS using tools such as [Cilium](https://cilium.io/) or [Submariner](https://submariner.io/).
 
-**Certificate Management:** We must ensure that managed users have consistent client certificates across all pgEdge nodes by copying certificates across clusters using different tools.
+**Certificate Management:** We must ensure that managed users have consistent client certificates across all pgEdge nodes, and that each node has a server certificate signed by the same CA, by copying certificates across clusters using different tools.
 
 These domains are well known in the Kubernetes community as part of operating other multi-cluster workloads, and customers often have solutions in place to manage them, so building a single approach into the pgEdge Helm chart doesn’t make sense.
 
@@ -82,14 +82,19 @@ In this example, each node uses an external hostname (e.g., `n1.example.com`) fo
 
     Before deploying Cluster B, the Kubernetes secrets which contain certificates that were issued during Cluster A's deployment must be copied to the new cluster using `kubectl` or another certificate deployment tool.
 
+    Cluster A also issues a server certificate for each of its `externalNodes`. Copy those along with the client certificates: in this example, `pgedge-n2-server-cert`.
+
     ```shell
     kubectl get secrets
 
-    NAME                 TYPE                DATA   AGE
-    admin-client-cert    kubernetes.io/tls   3      3m43s
-    app-client-cert      kubernetes.io/tls   3      3m43s
-    client-ca-key-pair   kubernetes.io/tls   3      3m46s
-    pgedge-client-cert   kubernetes.io/tls   3      3m45s
+    NAME                            TYPE                DATA   AGE
+    admin-client-cert               kubernetes.io/tls   3      3m43s
+    app-client-cert                 kubernetes.io/tls   3      3m43s
+    client-ca-key-pair              kubernetes.io/tls   3      3m46s
+    pgedge-client-cert              kubernetes.io/tls   3      3m45s
+    pgedge-n1-server-cert           kubernetes.io/tls   3      3m45s
+    pgedge-n2-server-cert           kubernetes.io/tls   3      3m45s
+    streaming-replica-client-cert   kubernetes.io/tls   3      3m45s
     ```
     
 This example assumes you have a cross-cluster DNS solution in place. If you want to simulate this type of deployment in a single Kubernetes cluster, deploying into two separate namespaces should provide a similar experience without needing to handle this aspect.

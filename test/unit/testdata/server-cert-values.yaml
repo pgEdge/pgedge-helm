@@ -1,0 +1,15 @@
+pgEdge:
+  appName: pgedge
+  nodes:
+    - name: n1
+      hostname: 10.0.0.11
+      internalHostname: pgedge-n1-rw
+    - name: n2
+      hostname: pgedge-n2-rw
+      clusterSpec:
+        certificates:
+          serverTLSSecret: my-n2-server-cert
+          serverCASecret: my-server-ca
+  clusterSpec:
+    storage:
+      size: 1Gi

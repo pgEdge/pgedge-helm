@@ -71,8 +71,7 @@ func (s *DisabledSubscription) Create(ctx context.Context) error {
 	}
 	defer tx.Rollback(ctx)
 
-	dsn := fmt.Sprintf("host=%s dbname=%s user=%s %s port=5432",
-		s.src.Hostname, s.dbName, s.pgedgeUser, sslSettings)
+	dsn := nodeDSN(s.src.Hostname, s.dbName, s.pgedgeUser)
 
 	_, err = tx.Exec(ctx, `SELECT spock.repair_mode('True')`)
 	if err != nil {

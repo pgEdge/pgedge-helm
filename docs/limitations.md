@@ -2,12 +2,6 @@
 
 The following limitations apply when deploying `pgedge-helm`.
 
-## Certificate Management
-
-The chart creates a self-signed CA and issues certificates for managed users on each node, but it does not issue or configure server certificates.
-
-You may manage server certificates yourself using cert-manager and CloudNativePG, but the chart may require modification to use verify-full mode for client connections.
-
 ## Repset snapshot is in-memory during reset
 
 When the init-spock job resets a node, it snapshots the replication set configuration into memory, drops the Spock extension with `CASCADE`, recreates it, and then restores the snapshot. If the job crashes or is OOM-killed between the drop and restore steps, the repset configuration is lost and must be manually recreated. The failure window is narrow (a few SQL statements), but operators should be aware of it when troubleshooting failed reset runs.

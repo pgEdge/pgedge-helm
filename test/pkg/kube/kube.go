@@ -101,7 +101,7 @@ func (k *Kubectl) ConnectWithCert(service, certSecret, user, db, sql string) (st
 	podName := fmt.Sprintf("cert-test-%s", user)
 
 	connStr := fmt.Sprintf(
-		"host=%s port=5432 dbname=%s user=%s sslmode=require sslcert=/certs/tls.crt sslkey=/certs/tls.key",
+		"host=%s port=5432 dbname=%s user=%s sslmode=verify-full sslrootcert=/certs/ca.crt sslcert=/certs/tls.crt sslkey=/certs/tls.key",
 		service, db, user,
 	)
 

@@ -4,6 +4,8 @@ package integration
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -39,6 +41,8 @@ func TestDistributedInstall(t *testing.T) {
 			"pgedge-client-cert",
 			"admin-client-cert",
 			"app-client-cert",
+			"pgedge-n1-server-cert",
+			"pgedge-n2-server-cert",
 		}
 		for _, cert := range certs {
 			if err := wait.ForCertReady(testKube, cert, timeout); err != nil {
@@ -216,7 +220,78 @@ func TestDistributedInstall(t *testing.T) {
 		})
 	})
 
+	t.Run("spock_connections_verify_server", func(t *testing.T) {
+		for _, pod := range []string{"pgedge-n1-1", "pgedge-n2-1"} {
+			t.Run(pod, func(t *testing.T) {
+				out, err := testKube.ExecSQL(pod, `
+					SELECT count(*) FILTER (WHERE i.if_dsn NOT LIKE '%sslmode=verify-full%'
+						OR i.if_dsn NOT LIKE '%sslrootcert=%'
+						OR i.if_dsn NOT LIKE '%ssl_min_protocol_version=TLSv1.3%')
+					FROM spock.subscription s
+					JOIN spock.node_interface i ON i.if_id = s.sub_origin_if;`)
+				if err != nil {
+					t.Fatalf("failed to query subscription DSNs on %s: %v", pod, err)
+				}
+				if strings.TrimSpace(out) != "0" {
+					t.Errorf("pod %s: %s subscription(s) don't verify the server with TLS 1.3", pod, strings.TrimSpace(out))
+				}
+
+				// The provider side of each Spock connection is a walsender.
+				out, err = testKube.ExecSQL(pod, `
+					SELECT string_agg(DISTINCT coalesce(l.version, 'none'), ',')
+					FROM pg_stat_activity a
+					JOIN pg_stat_ssl l USING (pid)
+					WHERE a.backend_type = 'walsender' AND a.application_name LIKE 'spk_%';`)
+				if err != nil {
+					t.Fatalf("failed to query pg_stat_ssl on %s: %v", pod, err)
+				}
+				if strings.TrimSpace(out) != "TLSv1.3" {
+					t.Errorf("pod %s: Spock connections use %q, want TLSv1.3", pod, strings.TrimSpace(out))
+				}
+			})
+		}
+	})
+
+	t.Run("server_certificate_hostname_checked", func(t *testing.T) {
+		// The pod IP isn't in the server certificate, so verify-full must
+		// refuse it, while the service name in the certificate is accepted.
+		check := `psql "host=%s dbname=app user=pgedge sslmode=verify-full sslrootcert=/projected/pgedge/certificates/ca.crt sslcert=/projected/pgedge/certificates/tls.crt sslkey=/projected/pgedge/certificates/tls.key" -tAc 'SELECT 1'`
+		out, err := testKube.Exec("pgedge-n1-1", "postgres", "sh", "-c", fmt.Sprintf(check, "pgedge-n2-rw"))
+		if err != nil || strings.TrimSpace(out) != "1" {
+			t.Errorf("verify-full to pgedge-n2-rw failed: %v: %s", err, out)
+		}
+
+		raw, err := testKube.GetJSON("pod", "pgedge-n2-1")
+		var pod struct {
+			Status struct {
+				PodIP string `json:"podIP"`
+			} `json:"status"`
+		}
+		if err == nil {
+			err = json.Unmarshal(raw, &pod)
+		}
+		podIP := pod.Status.PodIP
+		if err != nil || podIP == "" {
+			t.Fatalf("failed to get pgedge-n2-1 pod IP: %v", err)
+		}
+		_, err = testKube.Exec("pgedge-n1-1", "postgres", "sh", "-c", fmt.Sprintf(check, podIP))
+		if err == nil || !strings.Contains(err.Error(), "does not match host name") {
+			t.Errorf("expected a host name mismatch for pod IP %s, got: %v", podIP, err)
+		}
+	})
+
 	t.Run("idempotent_upgrade", func(t *testing.T) {
+		// Point sub_n1_n2 at an interface with the connection string older
+		// chart versions used, which doesn't verify the server. The upgrade
+		// must switch it to the current one.
+		legacy := "host=pgedge-n1-rw dbname=app user=pgedge sslcert=/projected/pgedge/certificates/tls.crt sslkey=/projected/pgedge/certificates/tls.key sslmode=require port=5432"
+		_, err := testKube.ExecSQL("pgedge-n2-1", fmt.Sprintf(`
+			SELECT spock.node_add_interface('n1', 'legacy', '%s');
+			SELECT spock.sub_alter_interface('sub_n1_n2', 'legacy');`, legacy))
+		if err != nil {
+			t.Fatalf("failed to switch sub_n1_n2 to a legacy interface: %v", err)
+		}
+
 		upgradeChart(t, "distributed-minimal-values.yaml")
 
 		t.Run("clusters_healthy", func(t *testing.T) {
@@ -254,6 +329,21 @@ func TestDistributedInstall(t *testing.T) {
 			})
 			if err != nil {
 				t.Error("replication broken after idempotent upgrade")
+			}
+		})
+
+		t.Run("legacy_connection_string_migrated", func(t *testing.T) {
+			out, err := testKube.ExecSQL("pgedge-n2-1", `
+				SELECT i.if_name <> 'legacy', i.if_dsn LIKE '%sslmode=verify-full%',
+					(SELECT count(*) FROM spock.node_interface WHERE if_name = 'legacy')
+				FROM spock.subscription s
+				JOIN spock.node_interface i ON i.if_id = s.sub_origin_if
+				WHERE s.sub_name = 'sub_n1_n2';`)
+			if err != nil {
+				t.Fatalf("failed to query sub_n1_n2 interface: %v", err)
+			}
+			if strings.TrimSpace(out) != "t|t|0" {
+				t.Errorf("expected sub_n1_n2 on a new verify-full interface and the legacy one dropped, got: %s", out)
 			}
 		})
 	})
