@@ -190,18 +190,24 @@ Upgrade each node in turn as follows.
 
     ```shell
     kubectl cnpg psql pgedge-n2 -- -d app -c "
-      SELECT slot_name, active,
+      SELECT slot_name, plugin, active,
              pg_wal_lsn_diff(pg_current_wal_lsn(), confirmed_flush_lsn) AS pending_bytes
       FROM pg_replication_slots
-      WHERE slot_name LIKE 'spk_%';"
+      WHERE slot_type = 'logical';"
     ```
 
-    Every slot must show `active` as `t` and `pending_bytes` as `0`. With writes stopped, `pending_bytes` drops to `0` within a few seconds. If a slot stays inactive or `pending_bytes` stays above `0`, check the subscriptions on the peer that consumes that slot before you continue.
+    `pg_upgrade` checks every logical slot, not only Spock's, so the query lists them all. Every slot must show `pending_bytes` as `0`, and every Spock slot (named `spk_...`) must also show `active` as `t`. If you have other logical slots, for example for change data capture, make sure their consumers have caught up too. With writes stopped, `pending_bytes` drops to `0` within a few seconds. If a slot stays inactive or `pending_bytes` stays above `0`, check the subscriptions on the peer that consumes that slot before you continue.
 
 5.  Repeat steps 1 to 4 for the next node (`n2`). Once every node runs Postgres 19, move the image to the chart-wide `clusterSpec.imageName` and remove the per-node overrides. This last `helm upgrade` does not change any running image.
 
 #### Recovering a node that fails to upgrade
 
-If `pg_upgrade` fails, the cluster stays in the `Upgrading Postgres major version` phase. Set that node's `imageName` back to the previous major version and run `helm upgrade`. CloudNativePG starts the node again on its untouched data. Then make sure every subscription on every node is `replicating`, recreating missing origins as in step 2 where needed, and that the slot check in step 4 passes on the node, before you try again.
+If `pg_upgrade` fails, the cluster stays in the `Upgrading Postgres major version` phase. Set that node's `imageName` back to the previous major version and run `helm upgrade`. CloudNativePG deletes the failed upgrade job and starts the node again on its original data.
+
+!!! note
+
+    CloudNativePG runs `pg_upgrade` in link mode. If `pg_upgrade` fails during its checks, as it does when a slot has not consumed its WAL, the original data is untouched and the revert works as described. If it fails later, after it has started linking files, it has already renamed `global/pg_control` in the original data directory to `global/pg_control.old`, and the previous version cannot start until that file is renamed back. See the PostgreSQL [pg_upgrade documentation](https://www.postgresql.org/docs/current/pgupgrade.html) on reverting to the old cluster, and restore from a backup if you cannot recover the node.
+
+Once the node is running again, make sure every subscription on every node is `replicating`, recreating missing origins as in step 2 where needed, and that the slot check in step 4 passes on the node, before you try again.
 
 For detailed instructions and troubleshooting for in-place upgrades, refer to the [CloudNativePG documentation](https://cloudnative-pg.io/docs/1.30/postgres_upgrades/#offline-in-place-major-upgrades).
