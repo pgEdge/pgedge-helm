@@ -87,7 +87,7 @@ if [ "$NEED_INSTALL" = true ]; then
         ;;
       kubectl-cnpg)
         echo "Installing cnpg kubectl plugin..."
-        curl -fsSL "https://github.com/pgEdge/pgedge-cnpg-dist/releases/download/v1.28.0/kubectl-cnpg-${OS}-${ARCH}.tar.gz" \
+        curl -fsSL "https://github.com/pgEdge/pgedge-cnpg-dist/releases/download/v1.30.2/kubectl-cnpg-${OS}-${ARCH}.tar.gz" \
           | tar xz -C "$BIN_DIR"
         echo "  ✓ kubectl-cnpg"
         ;;

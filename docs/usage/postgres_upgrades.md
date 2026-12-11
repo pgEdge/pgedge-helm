@@ -118,6 +118,12 @@ Using this approach, you can gradually upgrade to Postgres 19 by removing existi
 
 CloudNativePG supports in-place major version upgrades using its [Offline In-Place Major Upgrades](https://cloudnative-pg.io/docs/1.30/postgres_upgrades/#offline-in-place-major-upgrades) approach.
 
+!!! warning
+
+    An in-place major upgrade leaves Spock replication down until you repair it by hand. `pg_upgrade` carries over the logical replication slots but not Spock's replication origins, so after the upgrade every subscription shows `down` in `spock.sub_show_status()` and the Postgres logs repeat `ERROR: replication origin "spk_..." does not exist`. Re-running `helm upgrade` does not fix it.
+
+    We recommend [upgrading via Spock bootstrap](#upgrading-major-versions-via-spock-bootstrap) instead. If you do upgrade in place, follow the [post-upgrade step](#restoring-replication-after-an-in-place-upgrade) below on every node.
+
 In order to perform a major version upgrade using this chart, simply update the `imageName` in the `clusterSpec` and perform a `helm upgrade`.
 
 For example, given the following two node configuration running Postgres 18:
@@ -156,5 +162,28 @@ pgEdge:
 After running `helm upgrade`, CloudNativePG will orchestrate the upgrade, performing checks and replacing pods as needed.
 
 You can monitor upgrade progress using `kubectl get clusters` or `kubectl cnpg status <node>`.
+
+#### Restoring replication after an in-place upgrade
+
+Once every node reports `Cluster in healthy state`, recreate the missing Spock replication origins. Run this on each node, in the database Spock replicates (`app` by default):
+
+```shell
+kubectl cnpg psql pgedge-n1 -- -d app -c "
+  SELECT pg_replication_origin_create(sub_slot_name)
+  FROM spock.subscription s
+  WHERE NOT EXISTS (
+    SELECT 1 FROM pg_replication_origin o WHERE o.roname = s.sub_slot_name
+  );"
+```
+
+Repeat for `pgedge-n2` and any other nodes. The query only creates origins that are missing, so it is safe to run more than once.
+
+Then confirm that every subscription on each node is `replicating`:
+
+```shell
+kubectl cnpg psql pgedge-n1 -- -d app -c "SELECT subscription_name, status FROM spock.sub_show_status();"
+```
+
+Writes made while replication was down are applied once the subscriptions resume.
 
 For detailed instructions and troubleshooting for in-place upgrades, refer to the [CloudNativePG documentation](https://cloudnative-pg.io/docs/1.30/postgres_upgrades/#offline-in-place-major-upgrades).
