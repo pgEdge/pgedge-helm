@@ -186,10 +186,22 @@ Upgrade each node in turn as follows.
 
     Do not start the next node until all subscriptions are `replicating`.
 
-4.  Repeat steps 1 to 3 for the next node (`n2`). Once every node runs Postgres 19, move the image to the chart-wide `clusterSpec.imageName` and remove the per-node overrides. This last `helm upgrade` does not change any running image.
+4.  Before you upgrade the next node, confirm that its peers have consumed all of its Spock replication slots. A `replicating` status does not show this, and `pg_upgrade` rejects any slot that has not consumed its WAL. Run this on the next node, for example `pgedge-n2`:
+
+    ```shell
+    kubectl cnpg psql pgedge-n2 -- -d app -c "
+      SELECT slot_name, active,
+             pg_wal_lsn_diff(pg_current_wal_lsn(), confirmed_flush_lsn) AS pending_bytes
+      FROM pg_replication_slots
+      WHERE slot_name LIKE 'spk_%';"
+    ```
+
+    Every slot must show `active` as `t` and `pending_bytes` as `0`. With writes stopped, `pending_bytes` drops to `0` within a few seconds. If a slot stays inactive or `pending_bytes` stays above `0`, check the subscriptions on the peer that consumes that slot before you continue.
+
+5.  Repeat steps 1 to 4 for the next node (`n2`). Once every node runs Postgres 19, move the image to the chart-wide `clusterSpec.imageName` and remove the per-node overrides. This last `helm upgrade` does not change any running image.
 
 #### Recovering a node that fails to upgrade
 
-If `pg_upgrade` fails, the cluster stays in the `Upgrading Postgres major version` phase. Set that node's `imageName` back to the previous major version and run `helm upgrade`. CloudNativePG starts the node again on its untouched data. Then make sure every subscription on every node is `replicating`, recreating missing origins as in step 2 where needed, before you try again.
+If `pg_upgrade` fails, the cluster stays in the `Upgrading Postgres major version` phase. Set that node's `imageName` back to the previous major version and run `helm upgrade`. CloudNativePG starts the node again on its untouched data. Then make sure every subscription on every node is `replicating`, recreating missing origins as in step 2 where needed, and that the slot check in step 4 passes on the node, before you try again.
 
 For detailed instructions and troubleshooting for in-place upgrades, refer to the [CloudNativePG documentation](https://cloudnative-pg.io/docs/1.30/postgres_upgrades/#offline-in-place-major-upgrades).
