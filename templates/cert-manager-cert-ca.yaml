@@ -130,4 +130,52 @@ spec:
     group: cert-manager.io
   privateKey:
     rotationPolicy: Never
+{{- /* Server certificates, signed by the same CA so that Spock and init-spock
+       can verify each node with sslmode=verify-full. External nodes get one
+       too, to copy to the cluster that runs them along with the client
+       certificates. Skipped for nodes whose clusterSpec already configures server
+       TLS. */}}
+{{- range $node := concat .Values.pgEdge.nodes (default list .Values.pgEdge.externalNodes) }}
+{{- $spec := mergeOverwrite (deepCopy $.Values.pgEdge.clusterSpec) (default dict $node.clusterSpec) }}
+{{- if not (or (dig "certificates" "serverTLSSecret" "" $spec) (dig "certificates" "serverCASecret" "" $spec)) }}
+{{- $cluster := printf "%s-%s" $.Values.pgEdge.appName $node.name }}
+{{- $dns := list }}
+{{- $ips := list }}
+{{- range $svc := list "rw" "r" "ro" }}
+{{- $base := printf "%s-%s" $cluster $svc }}
+{{- $dns = concat $dns (list $base (printf "%s.%s" $base $.Release.Namespace) (printf "%s.%s.svc" $base $.Release.Namespace) (printf "%s.%s.svc.cluster.local" $base $.Release.Namespace)) }}
+{{- end }}
+{{- range $h := list $node.hostname $node.internalHostname }}
+{{- if $h }}
+{{- if or (regexMatch "^[0-9.]+$" $h) (contains ":" $h) }}
+{{- $ips = append $ips $h }}
+{{- else }}
+{{- $dns = append $dns $h }}
+{{- end }}
+{{- end }}
+{{- end }}
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: {{ $cluster }}-server-cert
+spec:
+  secretName: {{ $cluster }}-server-cert
+  secretTemplate:
+    labels:
+      cnpg.io/reload: ""
+  usages:
+    - server auth
+  dnsNames:
+    {{- toYaml (uniq $dns) | nindent 4 }}
+  {{- with uniq $ips }}
+  ipAddresses:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+  issuerRef:
+    name: client-ca-issuer
+    kind: Issuer
+    group: cert-manager.io
+{{- end }}
+{{- end }}
 {{- end }}

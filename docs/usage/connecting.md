@@ -68,13 +68,13 @@ volumes:
           mode: 0600
 ```
 
-Then, configure your application to use these certificates when connecting to the Postgres database via a DSN using `sslkey` and `sslcert`.
+Then, configure your application to use these certificates when connecting to the Postgres database via a DSN using `sslkey` and `sslcert`. Set `sslrootcert` to the CA and `sslmode` to `verify-full` to verify the server's certificate and hostname.
 
-`host=pgedge-n1-rw dbname=app user=app sslcert=/certificates/app/tls.crt sslkey=/certificates/app/tls.key sslmode=require port=5432`
+`host=pgedge-n1-rw dbname=app user=app sslcert=/certificates/app/tls.crt sslkey=/certificates/app/tls.key sslrootcert=/certificates/app/ca.crt sslmode=verify-full port=5432`
 
 !!! note
-    
-    The current version of the pgEdge Helm chart does not implement server certificate verification, so the `sslmode` in your DSN should be set to `require`.
+
+    Each node's server certificate covers its `hostname`, its `internalHostname`, and the CloudNativePG `-rw`, `-r` and `-ro` service names. Connections to other names, such as a pod IP, fail with `verify-full`.
 
 ## Connecting with password authentication
 

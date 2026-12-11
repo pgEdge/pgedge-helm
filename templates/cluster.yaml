@@ -41,6 +41,25 @@
   {{- end -}}
 {{- end -}}
 
+{{- /* Spock and init-spock require TLS 1.3, so a lower maximum would stop the
+       nodes from connecting to each other */ -}}
+{{- with (get $merged.postgresql.parameters "ssl_max_protocol_version") -}}
+  {{- if has (lower (trim (toString .))) (list "tlsv1" "tlsv1.1" "tlsv1.2") -}}
+    {{- fail (printf "node %s: ssl_max_protocol_version must be TLSv1.3 or unset, since Spock and init-spock require TLS 1.3" $node.name) -}}
+  {{- end -}}
+{{- end -}}
+
+{{- /* Serve a certificate signed by the chart's CA, so peers can verify this
+       node with sslmode=verify-full, unless the user configured server TLS
+       (either setting) themselves */ -}}
+{{- if not (hasKey $merged "certificates") -}}
+  {{- $_ := set $merged "certificates" (dict) -}}
+{{- end -}}
+{{- if not (or $merged.certificates.serverTLSSecret $merged.certificates.serverCASecret) -}}
+  {{- $_ := set $merged.certificates "serverTLSSecret" (printf "%s-%s-server-cert" $.Values.pgEdge.appName $node.name) -}}
+  {{- $_ := set $merged.certificates "serverCASecret" ($merged.certificates.clientCASecret | default "client-ca-key-pair") -}}
+{{- end -}}
+
 {{- if gt $i 0 }}
 ---
 {{- end }}
