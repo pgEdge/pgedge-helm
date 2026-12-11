@@ -59,7 +59,7 @@ func (r *SyncEvent) Create(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("begin tx for sync event %s→%s: %w", r.providerName, r.subscriberName, err)
 	}
-	defer tx.Rollback(ctx)
+	defer func() { _ = tx.Rollback(ctx) }() // no-op after Commit
 
 	_, err = tx.Exec(ctx, "SELECT spock.repair_mode('True')")
 	if err != nil {

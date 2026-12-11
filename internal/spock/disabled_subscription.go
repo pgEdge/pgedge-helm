@@ -69,7 +69,7 @@ func (s *DisabledSubscription) Create(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("begin tx for disabled subscription %s: %w", s.subName(), err)
 	}
-	defer tx.Rollback(ctx)
+	defer func() { _ = tx.Rollback(ctx) }() // no-op after Commit
 
 	dsn := fmt.Sprintf("host=%s dbname=%s user=%s %s port=5432",
 		s.src.Hostname, s.dbName, s.pgedgeUser, sslSettings)

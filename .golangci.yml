@@ -1,0 +1,47 @@
+# golangci-lint configuration. Run locally with `make lint`.
+# https://golangci-lint.run/usage/configuration/
+version: "2"
+
+run:
+  # Lint the unit and integration test files, which sit behind build tags.
+  build-tags:
+    - unit
+    - integration
+
+linters:
+  default: standard # errcheck, govet, ineffassign, staticcheck, unused
+  enable:
+    - bodyclose
+    - copyloopvar
+    - errorlint
+    - gocritic
+    - gosec
+    - misspell
+    - nolintlint
+    - unconvert
+    - usestdlibvars
+    - whitespace
+  settings:
+    nolintlint:
+      require-explanation: true
+      require-specific: true
+  exclusions:
+    generated: lax
+    presets:
+      - std-error-handling
+    rules:
+      # Test helpers shell out to helm/kubectl with arguments they build
+      # themselves, and write throwaway fixture files.
+      - path: (_test\.go|^test/)
+        linters:
+          - gosec
+        text: "G204|G306"
+
+formatters:
+  enable:
+    - gofmt
+    - goimports
+  settings:
+    goimports:
+      local-prefixes:
+        - github.com/pgEdge/pgedge-helm

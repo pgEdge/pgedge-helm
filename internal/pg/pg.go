@@ -13,8 +13,8 @@ import (
 )
 
 const (
-	defaultPort    = 5432
-	connectTimeout = 3 * time.Second
+	defaultPort     = 5432
+	connectTimeout  = 3 * time.Second
 	defaultCertPath = "/certificates/admin/tls.crt"
 	defaultKeyPath  = "/certificates/admin/tls.key"
 )
@@ -46,7 +46,7 @@ func buildConnConfig(host, dbName, user, certPath, keyPath string) (*pgx.ConnCon
 
 	cfg.TLSConfig = &tls.Config{
 		Certificates:       []tls.Certificate{cert},
-		InsecureSkipVerify: true, // matches Python sslmode=require (no server CA verification)
+		InsecureSkipVerify: true, //nolint:gosec // G402: matches libpq sslmode=require (no server CA verification)
 		MinVersion:         tls.VersionTLS12,
 	}
 
@@ -95,7 +95,7 @@ func WaitReady(ctx context.Context, hostname, internalHostname, dbName, user str
 	for {
 		conn, err := Connect(ctx, host, dbName, user)
 		if err == nil {
-			conn.Close(ctx)
+			_ = conn.Close(ctx)
 			slog.Info("node accepting connections", "hostname", hostname)
 			return nil
 		}
