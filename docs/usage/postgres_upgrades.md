@@ -120,11 +120,11 @@ CloudNativePG supports in-place major version upgrades using its [Offline In-Pla
 
 !!! warning
 
-    An in-place major upgrade leaves Spock replication down until you repair it by hand. `pg_upgrade` carries over the logical replication slots but not Spock's replication origins, so after the upgrade every subscription shows `down` in `spock.sub_show_status()` and the Postgres logs repeat `ERROR: replication origin "spk_..." does not exist`. Re-running `helm upgrade` does not fix it.
+    `pg_upgrade` carries over Spock's logical replication slots but not its replication origins. After a node is upgraded in place, every subscription on it shows `down` in `spock.sub_show_status()` and the Postgres logs repeat `ERROR: replication origin "spk_..." does not exist`. Re-running `helm upgrade` does not fix it, so you must recreate the origins by hand as shown below. See [#95](https://github.com/pgEdge/pgedge-helm/issues/95) for details.
 
-    We recommend [upgrading via Spock bootstrap](#upgrading-major-versions-via-spock-bootstrap) instead. If you do upgrade in place, follow the [post-upgrade step](#restoring-replication-after-an-in-place-upgrade) below on every node.
+    We recommend [upgrading via Spock bootstrap](#upgrading-major-versions-via-spock-bootstrap) instead. If you do upgrade in place, upgrade **one node at a time** and follow every step below.
 
-In order to perform a major version upgrade using this chart, simply update the `imageName` in the `clusterSpec` and perform a `helm upgrade`.
+Do not change the chart-wide `clusterSpec.imageName` to upgrade every node at once. All nodes then shut down together, so they stop consuming each other's replication slots, and `pg_upgrade` can reject those slots with `The slot "spk_..." has not consumed the WAL yet`. A node with missing origins also blocks its peers' upgrades in the same way. A zero `replication_lag_bytes` in `spock.lag_tracker` does not detect either problem.
 
 For example, given the following two node configuration running Postgres 18:
 
@@ -142,48 +142,54 @@ pgEdge:
       size: 1Gi
 ```
 
-You can perform a major version upgrade from 18 to 19 by specifying a new image for Postgres 19:
+Upgrade each node in turn as follows.
 
-```yaml
-pgEdge:
-  appName: pgedge
-  nodes:
-    - name: n1
-      hostname: pgedge-n1-rw
-    - name: n2
-      hostname: pgedge-n2-rw
+1.  Set the Postgres 19 image for one node only, using that node's `clusterSpec`, and run `helm upgrade`:
 
-  clusterSpec:
-    imageName: ghcr.io/pgedge/pgedge-postgres:19-spock5-standard
-    storage:
-      size: 1Gi
-```
+    ```yaml
+    pgEdge:
+      appName: pgedge
+      nodes:
+        - name: n1
+          hostname: pgedge-n1-rw
+          clusterSpec:
+            imageName: ghcr.io/pgedge/pgedge-postgres:19-spock5-standard
+        - name: n2
+          hostname: pgedge-n2-rw
+      clusterSpec:
+        imageName: ghcr.io/pgedge/pgedge-postgres:18-spock5-standard
+        storage:
+          size: 1Gi
+    ```
 
-After running `helm upgrade`, CloudNativePG will orchestrate the upgrade, performing checks and replacing pods as needed.
+    CloudNativePG runs `pg_upgrade` and replaces the node's pods. You can monitor progress using `kubectl get clusters` or `kubectl cnpg status pgedge-n1`.
 
-You can monitor upgrade progress using `kubectl get clusters` or `kubectl cnpg status <node>`.
+2.  Once the node reports `Cluster in healthy state`, recreate its missing Spock replication origins. Run this in the database Spock replicates (`app` by default):
 
-#### Restoring replication after an in-place upgrade
+    ```shell
+    kubectl cnpg psql pgedge-n1 -- -d app -c "
+      SELECT pg_replication_origin_create(sub_slot_name)
+      FROM spock.subscription s
+      WHERE NOT EXISTS (
+        SELECT 1 FROM pg_replication_origin o WHERE o.roname = s.sub_slot_name
+      );"
+    ```
 
-Once every node reports `Cluster in healthy state`, recreate the missing Spock replication origins. Run this on each node, in the database Spock replicates (`app` by default):
+    The query only creates origins that are missing, so it is safe to run more than once.
 
-```shell
-kubectl cnpg psql pgedge-n1 -- -d app -c "
-  SELECT pg_replication_origin_create(sub_slot_name)
-  FROM spock.subscription s
-  WHERE NOT EXISTS (
-    SELECT 1 FROM pg_replication_origin o WHERE o.roname = s.sub_slot_name
-  );"
-```
+3.  Confirm that every subscription is `replicating` on **every** node, not only the one you upgraded:
 
-Repeat for `pgedge-n2` and any other nodes. The query only creates origins that are missing, so it is safe to run more than once.
+    ```shell
+    kubectl cnpg psql pgedge-n1 -- -d app -c "SELECT subscription_name, status FROM spock.sub_show_status();"
+    kubectl cnpg psql pgedge-n2 -- -d app -c "SELECT subscription_name, status FROM spock.sub_show_status();"
+    ```
 
-Then confirm that every subscription on each node is `replicating`:
+    Do not start the next node until all subscriptions are `replicating`.
 
-```shell
-kubectl cnpg psql pgedge-n1 -- -d app -c "SELECT subscription_name, status FROM spock.sub_show_status();"
-```
+4.  Repeat steps 1 to 3 for the next node (`n2`). Once every node runs Postgres 19, move the image to the chart-wide `clusterSpec.imageName` and remove the per-node overrides. This last `helm upgrade` does not change any running image.
 
-Writes made while replication was down are applied once the subscriptions resume.
+#### Recovering a node that fails to upgrade
+
+If `pg_upgrade` fails, the cluster stays in the `Upgrading Postgres major version` phase. Set that node's `imageName` back to the previous major version and run `helm upgrade`. CloudNativePG starts the node again on its untouched data. Then make sure every subscription on every node is `replicating`, recreating missing origins as in step 2 where needed, before you try again.
 
 For detailed instructions and troubleshooting for in-place upgrades, refer to the [CloudNativePG documentation](https://cloudnative-pg.io/docs/1.30/postgres_upgrades/#offline-in-place-major-upgrades).
