@@ -18,7 +18,7 @@ sudo mv /tmp/kind /usr/local/bin/kind
 
 # Install pgEdge cnpg kubectl plugin
 echo "Installing cnpg kubectl plugin..."
-curl -sSfL "https://github.com/pgEdge/pgedge-cnpg-dist/releases/download/v1.28.0/kubectl-cnpg-linux-${ARCH}.tar.gz" \
+curl -sSfL "https://github.com/pgEdge/pgedge-cnpg-dist/releases/download/v1.30.2/kubectl-cnpg-linux-${ARCH}.tar.gz" \
   | sudo tar xz -C /usr/local/bin
 
 # Create kind cluster (tools already on PATH so setup.sh skips tool installation)
