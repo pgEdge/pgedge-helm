@@ -61,11 +61,11 @@ In addition to stopping writes from your applications, you should also ensure th
 
 !!! info
 
-    Postgres 18 introduces stricter pg_upgrade verification: any negative or high WAL lag in logical replication slots can cause the upgrade to fail. You can monitor existing replication lag for  using the `spock.lag_tracker` view on each node. The `replication_lag_bytes` column should be zero across all subscriptions before proceeding.
+    You can monitor replication lag using the `spock.lag_tracker` view on each node. The `replication_lag_bytes` column should be zero across all subscriptions before proceeding. For in-place upgrades, `spock.lag_tracker` is not enough, because `pg_upgrade` also checks the state of every logical replication slot. Use the slot check described in [Performing in-place upgrades via CloudNativePG](#performing-in-place-upgrades-via-cloudnativepg).
 
 !!! warning
 
-    You should thoroughly test upgrade scenarios in a separate environment before proceeding on your production database. In addition, you should take backups of the existing data using CloudNativePG, and be prepared to restore in the event of unforseen problems.
+    You should thoroughly test upgrade scenarios in a separate environment before proceeding on your production database. In addition, you should take backups of the existing data using CloudNativePG, and be prepared to restore in the event of unforeseen problems.
 
 ### Upgrading major versions via Spock bootstrap
 
@@ -120,7 +120,7 @@ CloudNativePG supports in-place major version upgrades using its [Offline In-Pla
 
 !!! warning
 
-    `pg_upgrade` carries over Spock's logical replication slots but not its replication origins. After a node is upgraded in place, every subscription on it shows `down` in `spock.sub_show_status()` and the Postgres logs repeat `ERROR: replication origin "spk_..." does not exist`. Re-running `helm upgrade` does not fix it, so you must recreate the origins by hand as shown below. See [#95](https://github.com/pgEdge/pgedge-helm/issues/95) for details.
+    `pg_upgrade` does not carry over Spock's replication origins. After a node is upgraded in place, every subscription on it shows `down` in `spock.sub_show_status()` and the Postgres logs repeat `ERROR: replication origin "spk_..." does not exist`. Re-running `helm upgrade` does not fix it, so you must recreate the origins by hand as shown below. See [#95](https://github.com/pgEdge/pgedge-helm/issues/95) for details.
 
     We recommend [upgrading via Spock bootstrap](#upgrading-major-versions-via-spock-bootstrap) instead. If you do upgrade in place, upgrade **one node at a time** and follow every step below.
 
@@ -144,7 +144,23 @@ pgEdge:
 
 Upgrade each node in turn as follows.
 
-1.  Set the Postgres 19 image for one node only, using that node's `clusterSpec`, and run `helm upgrade`:
+1.  Before you upgrade a node, confirm that its peers have consumed all of its logical replication slots. A `replicating` status does not show this, and `pg_upgrade` rejects any slot that has not consumed its WAL. Run this on the node you are about to upgrade, for example `pgedge-n1`:
+
+    ```shell
+    kubectl cnpg psql pgedge-n1 -- -d app -c "
+      SELECT slot_name, plugin, active, invalidation_reason,
+             pg_wal_lsn_diff(pg_current_wal_lsn(), confirmed_flush_lsn) AS pending_bytes
+      FROM pg_replication_slots
+      WHERE slot_type = 'logical' AND NOT temporary;"
+    ```
+
+    `pg_upgrade` checks every permanent logical slot, not only Spock's, so the query lists them all. It rejects any slot that has been invalidated or has not consumed its WAL. Every slot must show an empty `invalidation_reason` and `pending_bytes` as `0`, and every Spock slot (named `spk_...`) must also show `active` as `t`. If a Spock slot has been invalidated, see [Recovering Lost Replication Slots](monitoring.md#recovering-lost-replication-slots) before you continue. If you have other logical slots, for example for change data capture, make sure their consumers have caught up too. With writes stopped, `pending_bytes` drops to `0` within a few seconds. If a slot stays inactive or `pending_bytes` stays above `0`, check the subscriptions on the peer that consumes that slot before you continue.
+
+    The query skips temporary slots because they are dropped when the node shuts down for the upgrade, and `pg_upgrade` does not check them. If an application reads changes through a temporary slot, stop it first, because it loses its slot and position.
+
+    If the node runs Postgres 16, skip this query, because Postgres 16 has no `invalidation_reason` column. `pg_upgrade` only carries logical slots over from Postgres 17 or later, so the node's slots are dropped instead. The `init-spock` job that runs during the `helm upgrade` in step 2 recreates the subscriptions that read from the node, starting from the node's current position. Any change that its peers have not received yet is lost, so make sure `replication_lag_bytes` in `spock.lag_tracker` is `0` on every peer before you continue. Other logical slots on the node, for example for change data capture, are dropped too and must be recreated.
+
+2.  Set the Postgres 19 image for that node only, using its `clusterSpec`, and run `helm upgrade`:
 
     ```yaml
     pgEdge:
@@ -164,7 +180,9 @@ Upgrade each node in turn as follows.
 
     CloudNativePG runs `pg_upgrade` and replaces the node's pods. You can monitor progress using `kubectl get clusters` or `kubectl cnpg status pgedge-n1`.
 
-2.  Once the node reports `Cluster in healthy state`, recreate its missing Spock replication origins. Run this in the database Spock replicates (`app` by default):
+    `helm upgrade` does not return until the upgrade finishes and the `init-spock` job completes. If that takes longer than the Helm timeout (5 minutes by default), Helm marks the release as failed even though the upgrade continues. Pass a `--timeout` longer than you expect the upgrade to take, for example `--timeout 30m`.
+
+3.  Once the node reports `Cluster in healthy state`, recreate its missing Spock replication origins. Run this in the database Spock replicates (`app` by default):
 
     ```shell
     kubectl cnpg psql pgedge-n1 -- -d app -c "
@@ -177,7 +195,7 @@ Upgrade each node in turn as follows.
 
     The query only creates origins that are missing, so it is safe to run more than once.
 
-3.  Confirm that every subscription is `replicating` on **every** node, not only the one you upgraded:
+4.  Confirm that every subscription is `replicating` on **every** node, not only the one you upgraded:
 
     ```shell
     kubectl cnpg psql pgedge-n1 -- -d app -c "SELECT subscription_name, status FROM spock.sub_show_status();"
@@ -186,28 +204,16 @@ Upgrade each node in turn as follows.
 
     Do not start the next node until all subscriptions are `replicating`.
 
-4.  Before you upgrade the next node, confirm that its peers have consumed all of its Spock replication slots. A `replicating` status does not show this, and `pg_upgrade` rejects any slot that has not consumed its WAL. Run this on the next node, for example `pgedge-n2`:
-
-    ```shell
-    kubectl cnpg psql pgedge-n2 -- -d app -c "
-      SELECT slot_name, plugin, active,
-             pg_wal_lsn_diff(pg_current_wal_lsn(), confirmed_flush_lsn) AS pending_bytes
-      FROM pg_replication_slots
-      WHERE slot_type = 'logical';"
-    ```
-
-    `pg_upgrade` checks every logical slot, not only Spock's, so the query lists them all. Every slot must show `pending_bytes` as `0`, and every Spock slot (named `spk_...`) must also show `active` as `t`. If you have other logical slots, for example for change data capture, make sure their consumers have caught up too. With writes stopped, `pending_bytes` drops to `0` within a few seconds. If a slot stays inactive or `pending_bytes` stays above `0`, check the subscriptions on the peer that consumes that slot before you continue.
-
-5.  Repeat steps 1 to 4 for the next node (`n2`). Once every node runs Postgres 19, move the image to the chart-wide `clusterSpec.imageName` and remove the per-node overrides. This last `helm upgrade` does not change any running image.
+5.  Repeat steps 1 to 4 for the next node (`n2`), starting with the slot check on `pgedge-n2`. Once every node runs Postgres 19, move the image to the chart-wide `clusterSpec.imageName` and remove the per-node overrides. This last `helm upgrade` does not change any running image.
 
 #### Recovering a node that fails to upgrade
 
-If `pg_upgrade` fails, the cluster stays in the `Upgrading Postgres major version` phase. Set that node's `imageName` back to the previous major version and run `helm upgrade`. CloudNativePG deletes the failed upgrade job and starts the node again on its original data.
+If `pg_upgrade` fails, the cluster stays in the `Upgrading Postgres major version` phase and the `helm upgrade` that started it does not return until its `--timeout` expires. Until then, any other `helm upgrade` fails with `another operation (install/upgrade/rollback) is in progress`. Once that command returns, set the node's `imageName` back to the previous major version and run `helm upgrade` again. CloudNativePG deletes the failed upgrade job and starts the node again on its original data.
 
 !!! note
 
     CloudNativePG runs `pg_upgrade` in link mode. If `pg_upgrade` fails during its checks, as it does when a slot has not consumed its WAL, the original data is untouched and the revert works as described. If it fails later, after it has started linking files, it has already renamed `global/pg_control` in the original data directory to `global/pg_control.old`, and the previous version cannot start until that file is renamed back. See the PostgreSQL [pg_upgrade documentation](https://www.postgresql.org/docs/current/pgupgrade.html) on reverting to the old cluster, and restore from a backup if you cannot recover the node.
 
-Once the node is running again, make sure every subscription on every node is `replicating`, recreating missing origins as in step 2 where needed, and that the slot check in step 4 passes on the node, before you try again.
+Once the node is running again, make sure every subscription on every node is `replicating`, recreating missing origins as in step 3 where needed, and that the slot check in step 1 passes on the node, before you try again.
 
 For detailed instructions and troubleshooting for in-place upgrades, refer to the [CloudNativePG documentation](https://cloudnative-pg.io/docs/1.30/postgres_upgrades/#offline-in-place-major-upgrades).
