@@ -30,10 +30,10 @@ Moving the CA to a new key means reissuing every certificate it signed. Connecti
 
     If you deploy with `helm template`, for example with Argo CD, don't run the `kubectl patch` command, because your next sync would restore the old size. Instead, set `pgEdge.caKeySize: 384` in the values that your deployment uses, sync, and then delete the secret.
 
-2. Reissue the certificates, so that they're signed by the new CA:
+2. Reissue the client certificates, so that they're signed by the new CA:
 
     ```shell
-    cmctl renew --all -n <namespace>
+    cmctl renew streaming-replica-client-cert pgedge-client-cert admin-client-cert app-client-cert -n <namespace>
     ```
 
     `cmctl renew` only starts the reissue. Check that each client certificate is now signed by the new CA, and repeat until all four lines end with `OK`. If a certificate still doesn't end with `OK` after a minute, it was being reissued when you replaced the CA: run `cmctl renew <certificate> -n <namespace>` with the name the check printed, and check again. The check reads the secrets; the pods pick up the reissued certificates within about a minute after it passes.
@@ -48,6 +48,8 @@ Moving the CA to a new key means reissuing every certificate it signed. Connecti
 3. Set `pgEdge.caKeySize: 384` in your values, and run `helm upgrade`. If you deploy with `helm template`, you already set it in step 1.
 
 4. For multi-cluster deployments, once the check in step 2 passes, copy the new `client-ca-key-pair` secret and the client certificate secrets to the other clusters again, as described in [Multi-cluster Deployments](multicluster.md).
+
+5. If an application connects with a copy of `app-client-cert` or `admin-client-cert`, for example in another namespace or outside Kubernetes, give it the reissued certificate and key once the check in step 2 passes, and restart or reload it. Copies signed by the old CA no longer authenticate.
 
 ## Using your own CA
 
