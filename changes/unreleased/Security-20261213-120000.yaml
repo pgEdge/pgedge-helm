@@ -1,0 +1,3 @@
+kind: Security
+body: "When provisionCerts is true, the chart now creates its CA with an ECDSA P-384 key, which signs with SHA-384, and gives the streaming_replica, pgedge, admin and app client certificates ECDSA P-384 keys instead of cert-manager's RSA-2048 default. Client certificates now get a new key each time cert-manager renews them. On upgrade, the client certificates are reissued with P-384 keys and the existing CA keeps its key and size; the new caKeySize value and the certificates documentation describe how to move an existing CA to P-384. Clients that load the client certificates must support ECDSA keys. If you deploy with helm template, set caKeySize to 256 for existing installs until you move the CA (#88)"
+time: 2026-12-13T12:00:00.000000+05:00

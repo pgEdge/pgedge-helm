@@ -6,6 +6,10 @@ pgEdge:
   # If false, you must provide your own TLS certificates by creating the secrets defined in
   # `clusterSpec.certificates.clientCASecret` and `clusterSpec.certificates.replicationTLSSecret`.
   provisionCerts: true
+  # -- ECDSA key size for the CA created when `provisionCerts` is true: 256 or 384.
+  # If not set, new installs use 384 and upgrades keep the size of the existing CA.
+  # See the certificates documentation for moving an existing CA to 384.
+  caKeySize: ""
   # -- Configuration for each node in the pgEdge cluster. Each node will be deployed as a separate CloudNativePG Cluster.
   nodes: []
   # -- Configuration for nodes that are part of the pgEdge cluster, but managed externally to this Helm chart.

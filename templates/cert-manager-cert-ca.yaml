@@ -28,6 +28,25 @@
 # Modifications: updated comments and values to align with pgEdge example usage.
 
 {{- if .Values.pgEdge.provisionCerts }}
+{{- /*
+The CA keeps its key on renewal (rotationPolicy: Never): a new CA key would
+stop every certificate it signed from verifying until each one is reissued.
+cert-manager won't change the key size under rotationPolicy: Never, so if
+caKeySize isn't set, a CA already in client-ca-key-pair (from an earlier
+install, or left behind by helm uninstall) keeps its size: 256 if its
+certificate has the P-256 curve OID (1.2.840.10045.3.1.7), else 384.
+*/}}
+{{- $caKeySize := .Values.pgEdge.caKeySize }}
+{{- if not $caKeySize }}
+{{- $caKeySize = 384 }}
+{{- $caPEM := dig "data" "tls.crt" "" (lookup "v1" "Secret" .Release.Namespace "client-ca-key-pair") | b64dec }}
+{{- if contains "\x2a\x86\x48\xce\x3d\x03\x01\x07" (regexReplaceAll "-----[A-Z ]+-----|\\s" $caPEM "" | b64dec) }}
+{{- $caKeySize = 256 }}
+{{- end }}
+{{- end }}
+{{- if not (has (int $caKeySize) (list 256 384)) }}
+{{- fail (printf "pgEdge.caKeySize must be 256 or 384, got %v" $caKeySize) }}
+{{- end }}
 apiVersion: cert-manager.io/v1
 kind: Issuer
 metadata:
@@ -45,7 +64,7 @@ spec:
   secretName: client-ca-key-pair
   privateKey:
     algorithm: ECDSA
-    size: 256
+    size: {{ int $caKeySize }}
     rotationPolicy: Never
   issuerRef:
     name: selfsigned-issuer
@@ -81,7 +100,9 @@ spec:
     kind: Issuer
     group: cert-manager.io
   privateKey:
-    rotationPolicy: Never
+    algorithm: ECDSA
+    size: 384
+    rotationPolicy: Always
 ---
 apiVersion: cert-manager.io/v1
 kind: Certificate
@@ -97,7 +118,9 @@ spec:
     kind: Issuer
     group: cert-manager.io
   privateKey:
-    rotationPolicy: Never
+    algorithm: ECDSA
+    size: 384
+    rotationPolicy: Always
 ---
 apiVersion: cert-manager.io/v1
 kind: Certificate
@@ -113,7 +136,9 @@ spec:
     kind: Issuer
     group: cert-manager.io
   privateKey:
-    rotationPolicy: Never
+    algorithm: ECDSA
+    size: 384
+    rotationPolicy: Always
 ---
 apiVersion: cert-manager.io/v1
 kind: Certificate
@@ -129,5 +154,7 @@ spec:
     kind: Issuer
     group: cert-manager.io
   privateKey:
-    rotationPolicy: Never
+    algorithm: ECDSA
+    size: 384
+    rotationPolicy: Always
 {{- end }}

@@ -7,6 +7,39 @@ This chart leverages `cert-manager` to create a self-signed CA and issue client 
 - `pgedge`: used for multi-active replication connections between nodes
 - `streaming_replica`: used for physical replication connections between nodes
 
+## Keys and renewal
+
+On new installs, the CA has an ECDSA P-384 key and signs with SHA-384. The client certificates also have ECDSA P-384 keys. cert-manager renews each certificate before it expires; by default, certificates last 90 days and are renewed 30 days before they expire. Client certificates get a new key each time they're renewed. The CA keeps its key, because a new CA key would stop the certificates it already signed from verifying until each one is reissued.
+
+### Upgrading from an earlier chart version
+
+Earlier versions of the chart created a P-256 CA and RSA-2048 client certificates. When you upgrade, cert-manager reissues the client certificates with P-384 keys, signed by your existing CA, and CloudNativePG loads them without restarting the pods. The CA keeps its P-256 key: the chart reads the key size of the CA in the existing `client-ca-key-pair` secret and keeps it, because cert-manager won't change the key of a CA that keeps its key on renewal. The same applies when you reinstall the chart in a namespace where `helm uninstall` left the secret behind.
+
+If you deploy with `helm template`, for example with Argo CD, the chart can't read the existing secret and uses 384. Set `pgEdge.caKeySize: 256` for existing installs until you move the CA to P-384. Otherwise, the `client-ca` Certificate stays not ready, and cert-manager can't renew the CA before it expires.
+
+### Moving an existing CA to P-384
+
+Moving the CA to a new key means reissuing every certificate it signed. Connections that are already open keep working, but new connections can fail until the pods have the reissued certificates, usually for less than a minute, so plan for a short maintenance window. You'll need [cmctl](https://cert-manager.io/docs/reference/cmctl/). Replace `<namespace>` with the release's namespace:
+
+1. Set the CA's key size, then delete its secret, so that cert-manager creates a new P-384 CA:
+
+    ```shell
+    kubectl -n <namespace> patch certificate client-ca --type merge -p '{"spec":{"privateKey":{"size":384}}}'
+    kubectl -n <namespace> delete secret client-ca-key-pair
+    ```
+
+2. Reissue the certificates, so that they're signed by the new CA:
+
+    ```shell
+    cmctl renew --all -n <namespace>
+    ```
+
+3. Set `pgEdge.caKeySize: 384` in your values, and run `helm upgrade`.
+
+4. For multi-cluster deployments, copy the new `client-ca-key-pair` secret and the client certificate secrets to the other clusters again, as described in [Multi-cluster Deployments](multicluster.md).
+
+## Using your own CA
+
 Using a self-signed certificate makes it easier to get started with pgEdge, but you may want to use your own CA when you move to production. To use a managed certificate, disable the self-signed CA creation and certificate issuance by setting `pgEdge.provisionCerts` to false, and issue certificates with cert-manager or a similar tool.
 
 These can then be plugged into your clusterSpec accordingly:
