@@ -34,9 +34,18 @@ Moving the CA to a new key means reissuing every certificate it signed. Connecti
     cmctl renew --all -n <namespace>
     ```
 
+    `cmctl renew` only starts the reissue. Check that each client certificate is now signed by the new CA, and repeat until all four lines end with `OK`:
+
+    ```shell
+    kubectl -n <namespace> get secret client-ca-key-pair -o jsonpath='{.data.tls\.crt}' | base64 -d > new-ca.crt
+    for s in streaming-replica-client-cert pgedge-client-cert admin-client-cert app-client-cert; do
+      echo "$s: $(kubectl -n <namespace> get secret $s -o jsonpath='{.data.tls\.crt}' | base64 -d | openssl verify -CAfile new-ca.crt 2>&1 | tail -1)"
+    done
+    ```
+
 3. Set `pgEdge.caKeySize: 384` in your values, and run `helm upgrade`.
 
-4. For multi-cluster deployments, copy the new `client-ca-key-pair` secret and the client certificate secrets to the other clusters again, as described in [Multi-cluster Deployments](multicluster.md).
+4. For multi-cluster deployments, once the check in step 2 passes, copy the new `client-ca-key-pair` secret and the client certificate secrets to the other clusters again, as described in [Multi-cluster Deployments](multicluster.md).
 
 ## Using your own CA
 
