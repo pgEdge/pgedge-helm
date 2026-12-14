@@ -23,9 +23,10 @@ func main() {
 	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo})))
 
 	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
-	defer cancel()
+	err := run(ctx)
+	cancel()
 
-	if err := run(ctx); err != nil {
+	if err != nil {
 		slog.Error("init-spock failed", "error", err)
 		os.Exit(1)
 	}

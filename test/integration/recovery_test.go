@@ -458,7 +458,7 @@ func TestResetSpock(t *testing.T) {
 		err := wait.Until(holdCtx, time.Second, func() (bool, error) {
 			select {
 			case err := <-held:
-				return false, fmt.Errorf("holder exited: %v", err)
+				return false, fmt.Errorf("holder exited: %w", err)
 			default:
 			}
 			out, err := testKube.ExecSQL("pgedge-n2-1",

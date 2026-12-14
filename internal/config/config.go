@@ -35,7 +35,7 @@ type Config struct {
 
 // LoadNodes reads node definitions from a YAML file.
 func LoadNodes(path string) ([]Node, error) {
-	data, err := os.ReadFile(path)
+	data, err := os.ReadFile(path) //nolint:gosec // G304: path is the operator-supplied config file
 	if err != nil {
 		return nil, fmt.Errorf("read nodes config: %w", err)
 	}

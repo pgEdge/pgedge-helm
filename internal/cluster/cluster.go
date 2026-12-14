@@ -46,11 +46,12 @@ func waitForAll(ctx context.Context, client dynamic.Interface, namespace, appNam
 		list, err := client.Resource(cnpgGVR).Namespace(namespace).List(ctx, metav1.ListOptions{
 			LabelSelector: fmt.Sprintf("pgedge.com/app-name=%s", appName),
 		})
-		if err != nil {
+		switch {
+		case err != nil:
 			slog.Warn("failed to list clusters", "error", err)
-		} else if len(list.Items) == 0 {
+		case len(list.Items) == 0:
 			slog.Info("no CNPG clusters found yet", "namespace", namespace, "appName", appName)
-		} else {
+		default:
 			allHealthy := true
 			for _, item := range list.Items {
 				phase, _, _ := unstructured.NestedString(item.Object, "status", "phase")

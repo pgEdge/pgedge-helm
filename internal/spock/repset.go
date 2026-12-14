@@ -11,10 +11,10 @@ import (
 
 // replicationSet holds an in-memory snapshot of a spock replication set.
 type replicationSet struct {
-	name             string
-	replicateInsert  bool
-	replicateUpdate  bool
-	replicateDelete  bool
+	name              string
+	replicateInsert   bool
+	replicateUpdate   bool
+	replicateDelete   bool
 	replicateTruncate bool
 }
 

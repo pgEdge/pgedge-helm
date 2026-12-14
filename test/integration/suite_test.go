@@ -30,7 +30,6 @@ var (
 )
 
 func TestMain(m *testing.M) {
-
 	fmt.Fprintf(os.Stdout, "DEBUG os.Getenv POSTGRES_IMAGE=%q\n", os.Getenv("POSTGRES_IMAGE"))
 
 	kubeContext = envOrDefault("KUBECONTEXT", "kind-pgedge-test")
