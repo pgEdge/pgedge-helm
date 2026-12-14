@@ -11,6 +11,7 @@ import (
 	"encoding/pem"
 	"fmt"
 	"path"
+	"regexp"
 	"strconv"
 	"strings"
 	"testing"
@@ -96,12 +97,12 @@ func TestDistributedInstall(t *testing.T) {
 	// The chart sets ssl_groups on PostgreSQL 18+ nodes, so a client that
 	// offers only the hybrid post-quantum group can still connect.
 	t.Run("server_offers_pq_key_exchange", func(t *testing.T) {
-		// Same rule as templates/cluster.yaml: a pgedge-postgres image tagged
-		// 18 or later, not given by digest.
+		// Same rule as templates/cluster.yaml: a pgedge-postgres or
+		// pgedge-postgres-internal image tagged 18 or later, not by digest.
 		if postgresImg != "" {
 			repo, tag, _ := strings.Cut(path.Base(postgresImg), ":")
-			major, _ := strconv.Atoi(strings.SplitN(tag, "-", 2)[0])
-			if repo != "pgedge-postgres" || strings.Contains(tag, "@") || major < 18 {
+			major, _ := strconv.Atoi(regexp.MustCompile(`^[0-9]+`).FindString(tag))
+			if (repo != "pgedge-postgres" && repo != "pgedge-postgres-internal") || strings.Contains(tag, "@") || major < 18 {
 				t.Skipf("the chart only sets ssl_groups on pgEdge Postgres 18+ images, POSTGRES_IMAGE is %s", postgresImg)
 			}
 		}
