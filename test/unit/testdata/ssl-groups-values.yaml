@@ -20,6 +20,14 @@ pgEdge:
       hostname: pgedge-n5-rw
       clusterSpec:
         imageName: registry.example.com/team/postgres-spock:18
+    - name: n7
+      hostname: pgedge-n7-rw
+      clusterSpec:
+        imageName: ghcr.io/pgedge/pgedge-postgres-internal:18-spock5-standard
+    - name: n8
+      hostname: pgedge-n8-rw
+      clusterSpec:
+        imageName: ghcr.io/pgedge/pgedge-postgres:18.3-spock5.0.6-standard
     - name: n6
       hostname: pgedge-n6-rw
       clusterSpec:

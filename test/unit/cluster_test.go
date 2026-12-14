@@ -300,6 +300,8 @@ func TestSSLGroupsPerImage(t *testing.T) {
 		"pgedge-n4": "",                      // digest
 		"pgedge-n5": "",                      // custom image
 		"pgedge-n6": "X25519:prime256v1",     // set on the node
+		"pgedge-n7": "X25519MLKEM768:X25519", // internal image, PostgreSQL 18
+		"pgedge-n8": "X25519MLKEM768:X25519", // minor version in the tag
 	}
 	for name, want := range cases {
 		cluster := findByKindAndName(objects, "Cluster", name)
