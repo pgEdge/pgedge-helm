@@ -1,0 +1,3 @@
+kind: Security
+body: "Nodes running a pgEdge Postgres image tagged 18 or later now offer hybrid post-quantum TLS key exchange: the chart sets ssl_groups to the new sslGroups value, X25519MLKEM768:X25519:prime256v1 by default. Clients that offer X25519MLKEM768, such as the init-spock job, use it; others, including Spock replication between nodes until the images' crypto policy offers the hybrid group, keep using X25519. PostgreSQL 16 and 17 nodes, images given by digest, custom images, image catalogs, and nodes that set ssl_groups themselves are left unchanged. Set sslGroups to \"\" to turn this off (#87)"
+time: 2026-12-14T12:00:00.000000+05:00

@@ -1,0 +1,31 @@
+pgEdge:
+  appName: pgedge
+  sslGroups: "X25519MLKEM768:X25519"
+  nodes:
+    - name: n1
+      hostname: pgedge-n1-rw
+    - name: n2
+      hostname: pgedge-n2-rw
+      clusterSpec:
+        imageName: ghcr.io/pgedge/pgedge-postgres:17-spock5-standard
+    - name: n3
+      hostname: pgedge-n3-rw
+      clusterSpec:
+        imageName: registry.example.com:5000/mirror/pgedge-postgres:19-spock5-standard
+    - name: n4
+      hostname: pgedge-n4-rw
+      clusterSpec:
+        imageName: ghcr.io/pgedge/pgedge-postgres@sha256:0f4b4e4f2e1d9c1a3b5c7d9e8f6a4b2c0e1f3a5b7c9d8e6f4a2b0c1d3e5f7a9b
+    - name: n5
+      hostname: pgedge-n5-rw
+      clusterSpec:
+        imageName: registry.example.com/team/postgres-spock:18
+    - name: n6
+      hostname: pgedge-n6-rw
+      clusterSpec:
+        postgresql:
+          parameters:
+            ssl_groups: "X25519:prime256v1"
+  clusterSpec:
+    storage:
+      size: 1Gi
