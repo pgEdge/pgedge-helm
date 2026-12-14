@@ -10,6 +10,8 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"fmt"
+	"path"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -94,6 +96,15 @@ func TestDistributedInstall(t *testing.T) {
 	// The chart sets ssl_groups on PostgreSQL 18+ nodes, so a client that
 	// offers only the hybrid post-quantum group can still connect.
 	t.Run("server_offers_pq_key_exchange", func(t *testing.T) {
+		// Same rule as templates/cluster.yaml: a pgedge-postgres image tagged
+		// 18 or later, not given by digest.
+		if postgresImg != "" {
+			repo, tag, _ := strings.Cut(path.Base(postgresImg), ":")
+			major, _ := strconv.Atoi(strings.SplitN(tag, "-", 2)[0])
+			if repo != "pgedge-postgres" || strings.Contains(tag, "@") || major < 18 {
+				t.Skipf("the chart only sets ssl_groups on pgEdge Postgres 18+ images, POSTGRES_IMAGE is %s", postgresImg)
+			}
+		}
 		out, err := testKube.Exec("pgedge-n1-1", "postgres", "openssl", "s_client",
 			"-starttls", "postgres", "-connect", "pgedge-n2-rw:5432", "-groups", "X25519MLKEM768")
 		if err != nil {
