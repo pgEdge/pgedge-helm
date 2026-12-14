@@ -272,6 +272,66 @@ func TestFailoverSlotsDatabasePerNodeOverride(t *testing.T) {
 	}
 }
 
+// ssl_groups is set from pgEdge.sslGroups on nodes running a pgEdge Postgres
+// image tagged 18 or later, so they offer hybrid post-quantum key exchange.
+func TestSSLGroupsDefault(t *testing.T) {
+	objects := renderTemplate(t, "distributed-values.yaml")
+	for _, name := range []string{"pgedge-n1", "pgedge-n2", "pgedge-n3"} {
+		cluster := findByKindAndName(objects, "Cluster", name)
+		if cluster == nil {
+			t.Fatalf("%s Cluster not found", name)
+		}
+		want := "X25519MLKEM768:X25519:prime256v1"
+		if got := getNestedString(cluster, "spec", "postgresql", "parameters", "ssl_groups"); got != want {
+			t.Errorf("%s: expected ssl_groups=%q, got %q", name, want, got)
+		}
+	}
+}
+
+// PostgreSQL 16 and 17 don't know ssl_groups and won't start with it, and the
+// chart can't tell the version of a digest or a custom image, so those nodes
+// are left alone. A node that sets ssl_groups keeps its value.
+func TestSSLGroupsPerImage(t *testing.T) {
+	objects := renderTemplate(t, "ssl-groups-values.yaml")
+	cases := map[string]string{
+		"pgedge-n1": "X25519MLKEM768:X25519", // default image, PostgreSQL 18
+		"pgedge-n2": "",                      // PostgreSQL 17
+		"pgedge-n3": "X25519MLKEM768:X25519", // mirrored image, PostgreSQL 19
+		"pgedge-n4": "",                      // digest
+		"pgedge-n5": "",                      // custom image
+		"pgedge-n6": "X25519:prime256v1",     // set on the node
+	}
+	for name, want := range cases {
+		cluster := findByKindAndName(objects, "Cluster", name)
+		if cluster == nil {
+			t.Fatalf("%s Cluster not found", name)
+		}
+		params, _, _ := unstructured.NestedMap(cluster.Object, "spec", "postgresql", "parameters")
+		got, present := params["ssl_groups"]
+		if want == "" {
+			if present {
+				t.Errorf("%s: expected no ssl_groups, got %v", name, got)
+			}
+			continue
+		}
+		if got != want {
+			t.Errorf("%s: expected ssl_groups=%q, got %v", name, want, got)
+		}
+	}
+}
+
+func TestSSLGroupsDisabled(t *testing.T) {
+	objects := renderTemplate(t, "ssl-groups-disabled-values.yaml")
+	cluster := findByKindAndName(objects, "Cluster", "pgedge-n1")
+	if cluster == nil {
+		t.Fatal("pgedge-n1 Cluster not found")
+	}
+	params, _, _ := unstructured.NestedMap(cluster.Object, "spec", "postgresql", "parameters")
+	if got, present := params["ssl_groups"]; present {
+		t.Errorf("expected no ssl_groups with sslGroups \"\", got %v", got)
+	}
+}
+
 func TestClusterDefaultBootstrapConfig(t *testing.T) {
 	objects := renderTemplate(t, "single-node-minimal-values.yaml")
 	clusters := filterByKind(objects, "Cluster")

@@ -272,6 +272,32 @@ pgEdge:
         spock.failover_slots_database: ""
 ```
 
+## Post-quantum key exchange
+
+PostgreSQL 18 adds the `ssl_groups` setting, which lists the TLS key exchange groups the server accepts. On nodes running a pgEdge Postgres image tagged 18 or later, the chart sets `ssl_groups` to `pgEdge.sslGroups`, which defaults to `X25519MLKEM768:X25519:prime256v1`. `X25519MLKEM768` combines the classical X25519 exchange with the post-quantum ML-KEM-768, so recorded traffic stays protected against a future quantum computer. PostgreSQL applies the setting on a configuration reload, so changing it doesn't restart pods.
+
+A connection uses the hybrid group only when the client offers it too:
+
+- The init-spock job offers it, so its connections use `X25519MLKEM768`.
+- libpq clients in the pgEdge Postgres images, including Spock replication between nodes, follow the image's system crypto policy, which doesn't offer the hybrid group yet. These connections use `X25519` (see [pgEdge/postgres-images#44](https://github.com/pgEdge/postgres-images/issues/44)).
+- Your own clients use it if their TLS library offers it, for example OpenSSL 3.5 or later with its default group list, or Go 1.24 or later. On systems with a crypto policy, such as RHEL 9, the policy must allow it, for example `DEFAULT:PQ`.
+
+Keep the classical groups in the list. Without `X25519` and `prime256v1`, clients that don't offer the hybrid group can't connect, and Spock replication between nodes stops.
+
+The chart doesn't set `ssl_groups` on:
+
+- PostgreSQL 16 and 17 images. These versions don't have `ssl_groups` and don't start with it set.
+- Images given by digest, images that aren't pgEdge Postgres images, and image catalogs, because the chart can't tell their PostgreSQL version. If such a node runs PostgreSQL 18 or later with OpenSSL 3.5 or later, set `ssl_groups` in its `clusterSpec.postgresql.parameters`.
+
+The chart also doesn't change `ssl_groups` if you set it yourself, in the chart-wide or the node's `clusterSpec`. To leave `ssl_groups` at the PostgreSQL default on every node, set `pgEdge.sslGroups` to an empty string:
+
+```yaml
+pgEdge:
+  sslGroups: ""
+```
+
+Key exchange protects the session keys. The certificates that authenticate the server and clients are separate; see [Certificates](certificates.md).
+
 ## Values reference
 
 You can customize this Helm chart by specifying configuration parameters in your `values.yaml` file.
@@ -294,4 +320,5 @@ The following table lists all available options and their descriptions.
 | pgEdge.initSpockJobConfig.timeout | int | `7200` | Maximum time (in seconds) for the init-spock job to complete. Increase for large databases where initial sync may take longer. |
 | pgEdge.nodes | list | `[]` | Configuration for each node in the pgEdge cluster. Each node will be deployed as a separate CloudNativePG Cluster. |
 | pgEdge.provisionCerts | bool | `true` | Whether to deploy cert-manager to manage TLS certificates for the cluster. If false, you must provide your own TLS certificates by creating the secrets defined in `clusterSpec.certificates.clientCASecret` and `clusterSpec.certificates.replicationTLSSecret`, and set `certificates.serverTLSSecret` and `certificates.serverCASecret` in each node's `clusterSpec`. |
+| pgEdge.sslGroups | string | `"X25519MLKEM768:X25519:prime256v1"` | TLS key exchange groups that PostgreSQL offers, set as `ssl_groups` on nodes running a pgEdge Postgres image tagged 18 or later. The default offers hybrid post-quantum key exchange (X25519MLKEM768) with classical fallbacks. Set to "" to leave `ssl_groups` at the PostgreSQL default. A node that sets `ssl_groups` in its parameters keeps its value. |
 | pgEdge.verifyServerCerts | string | `""` | Whether Spock replication and the init-spock job verify each node's server certificate and hostname (`sslmode=verify-full`) and require TLS 1.3. If not set, they verify only when `provisionCerts` is true, no node sets `certificates.serverTLSSecret` or `certificates.serverCASecret` in its `clusterSpec`, and there are no `externalNodes`. Otherwise they use `sslmode=require`, which encrypts but doesn't check the server certificate. Set to true to verify in those setups too, once every node serves a certificate signed by the CA in the client CA secret's `ca.crt`, or to false to turn verification off. The init-spock job moves existing subscriptions to the matching settings when this changes. |

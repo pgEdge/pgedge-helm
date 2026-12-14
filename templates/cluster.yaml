@@ -102,6 +102,23 @@
   {{- $_ := set $merged "projectedVolumeTemplate" $pvt -}}
 {{- end -}}
 
+{{- /* offer hybrid post-quantum key exchange (pgEdge.sslGroups), unless the
+       user set ssl_groups explicitly. Only for pgEdge Postgres images tagged
+       18 or later: PostgreSQL 16 and 17 don't know ssl_groups and won't start
+       with it, and the groups need OpenSSL 3.5+, which those images ship. A
+       digest, a custom image or an image catalog is left alone. */ -}}
+{{- $sslGroups := $.Values.pgEdge.sslGroups | default "" -}}
+{{- if and $sslGroups (not (hasKey $merged.postgresql.parameters "ssl_groups")) -}}
+  {{- $image := last (splitList "/" ($merged.imageName | default "")) -}}
+  {{- $nameTag := splitList ":" $image -}}
+  {{- if and (eq (len $nameTag) 2) (eq (first $nameTag) "pgedge-postgres") -}}
+    {{- $major := regexFind "^[0-9]+" (last $nameTag) -}}
+    {{- if and $major (ge (atoi $major) 18) -}}
+      {{- $_ := set $merged.postgresql.parameters "ssl_groups" $sslGroups -}}
+    {{- end -}}
+  {{- end -}}
+{{- end -}}
+
 {{- if gt $i 0 }}
 ---
 {{- end }}

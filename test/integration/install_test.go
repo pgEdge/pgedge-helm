@@ -91,6 +91,19 @@ func TestDistributedInstall(t *testing.T) {
 		}
 	})
 
+	// The chart sets ssl_groups on PostgreSQL 18+ nodes, so a client that
+	// offers only the hybrid post-quantum group can still connect.
+	t.Run("server_offers_pq_key_exchange", func(t *testing.T) {
+		out, err := testKube.Exec("pgedge-n1-1", "postgres", "openssl", "s_client",
+			"-starttls", "postgres", "-connect", "pgedge-n2-rw:5432", "-groups", "X25519MLKEM768")
+		if err != nil {
+			t.Fatalf("TLS handshake offering only X25519MLKEM768 failed: %v", err)
+		}
+		if !strings.Contains(out, "Negotiated TLS1.3 group: X25519MLKEM768") {
+			t.Errorf("expected X25519MLKEM768 key exchange, got: %s", out)
+		}
+	})
+
 	t.Run("pgedge_replication_user_exists", func(t *testing.T) {
 		for _, pod := range []string{"pgedge-n1-1", "pgedge-n2-1"} {
 			t.Run(pod, func(t *testing.T) {
