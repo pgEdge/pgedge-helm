@@ -10,7 +10,7 @@ This chart leverages [CloudNativePG](https://cloudnative-pg.io/) to manage Postg
 
 At a high level, this chart features support for:
 
-- Postgres 16, 17, and 18 via [pgEdge Enterprise Postgres Images](https://github.com/pgEdge/postgres-images).
+- Postgres 16, 17, 18, and 19 via [pgEdge Enterprise Postgres Images](https://github.com/pgEdge/postgres-images).
 - Flexible deployment options for both single-region and multi-region deployments
     - Deploy pgEdge Enterprise Postgres in a single region with optional standby replicas.
     - Deploy pgEdge Distributed Postgres across multiple regions with Spock active-active replication.

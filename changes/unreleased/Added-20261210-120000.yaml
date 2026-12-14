@@ -1,0 +1,3 @@
+kind: Added
+body: Added support for PostgreSQL 19 (`ghcr.io/pgedge/pgedge-postgres:19-spock5-standard`). PostgreSQL 18 remains the default image. Running PostgreSQL 19 requires CloudNativePG 1.30 or later, so the docs and tests now use CloudNativePG 1.30, and CI runs the chart install and integration tests against both PostgreSQL 18 and 19 (#91)
+time: 2026-12-10T12:00:00.000000+00:00

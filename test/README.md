@@ -117,6 +117,14 @@ make -C test test-all \
   TIMEOUT=120m
 ```
 
+To run the suite against PostgreSQL 19:
+
+```shell
+make -C test test-all \
+  POSTGRES_IMAGE=ghcr.io/pgedge/pgedge-postgres:19-spock5-standard \
+  TIMEOUT=120m
+```
+
 The image in use is printed at test startup under `POSTGRES_IMAGE`. If not set, `(chart default)` is shown.
 
 ## Chart Testing (ct)

@@ -15,7 +15,7 @@ KIND_CLUSTER_NAME ?= pgedge-test
 KIND_CONFIG ?= $(test_dir)/kind.yaml
 # CNPG release installed by kind-up. The kubectl cnpg plugin is pinned to the
 # same version, so tests run the same `kubectl cnpg` commands the docs give.
-CNPG_VERSION ?= 1.29.0
+CNPG_VERSION ?= 1.30.2
 CNPG_PLUGIN_DIR ?= $(shell go env GOPATH)/bin
 # Put CNPG_PLUGIN_DIR first on PATH so kubectl picks the pinned plugin, in the
 # checks below and in the tests, even when another kubectl-cnpg is installed.

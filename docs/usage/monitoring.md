@@ -76,7 +76,7 @@ No plugins found
 
 ## Recovering Lost Replication Slots
 
-Postgres can invalidate a Spock replication slot, for example when a subscriber falls further behind than `max_slot_wal_keep_size` allows, or when the slot stays unused longer than `idle_replication_slot_timeout` (Postgres 18). An invalidated slot stays in place but can no longer be read from, so the subscription that uses it stops replicating.
+Postgres can invalidate a Spock replication slot, for example when a subscriber falls further behind than `max_slot_wal_keep_size` allows, or when the slot stays unused longer than `idle_replication_slot_timeout` (Postgres 18 and later). An invalidated slot stays in place but can no longer be read from, so the subscription that uses it stops replicating.
 
 To spot one, look for `lost` in the "Wal Status" column of the "Unmanaged Replication Slot Status" section shown by `kubectl cnpg status`, or query the provider node directly:
 

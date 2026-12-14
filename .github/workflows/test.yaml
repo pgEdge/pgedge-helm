@@ -18,6 +18,7 @@ env:
   # (and its two references below) once pgEdge/postgres-images#28 ships
   # and the public tag moves.
   TEST_POSTGRES_IMAGE: ghcr.io/pgedge/pgedge-postgres-internal:18-spock5-standard
+  TEST_POSTGRES_19_IMAGE: ghcr.io/pgedge/pgedge-postgres:19-spock5-standard
 
 jobs:
   unit-tests:
@@ -47,8 +48,13 @@ jobs:
         run: make test-unit
 
   chart-testing:
+    name: chart-testing (Postgres ${{ matrix.postgres }})
     runs-on: ubuntu-latest
     needs: unit-tests
+    strategy:
+      fail-fast: false
+      matrix:
+        postgres: ['18', '19']
     steps:
       - name: Checkout
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
@@ -84,15 +90,20 @@ jobs:
         run: make -C test kind-load-image
 
       - name: Chart install test
-        run: ct install --chart-dirs . --charts . --target-branch main --skip-missing-values --github-groups --helm-extra-set-args "--set pgEdge.initSpockImageName=pgedge-helm-utils:dev --set pgEdge.clusterSpec.imageName=${{ env.TEST_POSTGRES_IMAGE }}"
+        run: ct install --chart-dirs . --charts . --target-branch main --skip-missing-values --github-groups --helm-extra-set-args "--set pgEdge.initSpockImageName=pgedge-helm-utils:dev --set pgEdge.clusterSpec.imageName=${{ matrix.postgres == '19' && env.TEST_POSTGRES_19_IMAGE || env.TEST_POSTGRES_IMAGE }}"
 
       - name: Teardown
         if: always()
         run: make -C test kind-down
 
   integration-tests:
+    name: integration-tests (Postgres ${{ matrix.postgres }})
     runs-on: ubuntu-latest
     needs: unit-tests
+    strategy:
+      fail-fast: false
+      matrix:
+        postgres: ['18', '19']
     steps:
       - name: Checkout
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
@@ -132,7 +143,7 @@ jobs:
         run: make -C test kind-load-image
 
       - name: Integration tests
-        run: make -C test test-integration KUBECONTEXT=kind-pgedge-test INIT_SPOCK_IMAGE=pgedge-helm-utils:dev POSTGRES_IMAGE=${{ env.TEST_POSTGRES_IMAGE }} TIMEOUT=15m
+        run: make -C test test-integration KUBECONTEXT=kind-pgedge-test INIT_SPOCK_IMAGE=pgedge-helm-utils:dev POSTGRES_IMAGE=${{ matrix.postgres == '19' && env.TEST_POSTGRES_19_IMAGE || env.TEST_POSTGRES_IMAGE }} TIMEOUT=15m
 
       - name: Collect debug artifacts on failure
         if: failure()
@@ -159,7 +170,7 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: debug-logs
+          name: debug-logs-pg${{ matrix.postgres }}
           path: /tmp/artifacts
 
       - name: Teardown
