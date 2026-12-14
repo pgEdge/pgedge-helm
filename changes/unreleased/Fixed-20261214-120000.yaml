@@ -1,3 +1,4 @@
 kind: Fixed
-body: Fixed a zero-downtime node add (`bootstrap.mode: spock`) that could lose rows written on the other existing nodes while the add was running. init-spock moved on before the new node had finished its initial copy from the source node, so it could start replication from the other nodes at the wrong point. It now waits for that copy to finish first.
+body: >-
+  Fixed a zero-downtime node add (`bootstrap.mode: spock`) that could lose rows written on the other existing nodes while the add was running. init-spock moved on before the new node had finished its initial copy from the source node, so it could start replication from the other nodes at the wrong point. It now waits for that copy to finish first.
 time: 2026-12-14T12:00:00.000000+00:00
