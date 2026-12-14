@@ -102,7 +102,7 @@ func restoreRepsets(ctx context.Context, conn *pgxpool.Pool, nodeName string, sn
 	if err != nil {
 		return fmt.Errorf("begin repset restore on %s: %w", nodeName, err)
 	}
-	defer func() { _ = tx.Rollback(ctx) }() // no-op after Commit
+	defer tx.Rollback(ctx)
 
 	// Recreate custom replication sets (built-in ones already exist after CREATE EXTENSION).
 	builtinSets := map[string]bool{"default": true, "default_insert_only": true, "ddl_sql": true}

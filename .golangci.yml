@@ -30,6 +30,11 @@ linters:
     presets:
       - std-error-handling
     rules:
+      # Errors from deferred cleanup (e.g. tx.Rollback after Commit) are
+      # intentionally ignored.
+      - linters:
+          - errcheck
+        source: ^\s*defer\s+
       # Test helpers shell out to helm/kubectl with arguments they build
       # themselves, and write throwaway fixture files.
       - path: (_test\.go|^test/)
