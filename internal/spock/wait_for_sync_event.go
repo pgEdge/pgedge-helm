@@ -19,9 +19,9 @@ const (
 // WaitForSyncEvent polls on the subscriber until it receives the sync event
 // from the provider. Reads the LSN from the paired SyncEvent via struct pointer.
 //
-// Transient subscription states (disabled, down) trigger backoff polling
-// rather than immediate failure — the apply worker may not have started yet
-// during add-node. Unknown subscription states are treated as errors
+// Transient subscription states (initializing, disabled, down) trigger backoff
+// polling rather than immediate failure — the initial sync may still be
+// copying, or the apply worker may not have started yet during add-node. Unknown subscription states are treated as errors
 // (fail-closed default).
 //
 // Ephemeral resource — re-executes every run.
@@ -87,12 +87,15 @@ func (r *WaitForSyncEvent) Create(ctx context.Context) error {
 			// Don't fail — status query might not work during initialization
 		} else {
 			switch status {
-			case "initializing", "replicating", "unknown":
+			case "replicating", "unknown":
 				// Worker is running — fall through to wait_for_sync_event call.
-			case "disabled", "down":
-				// Worker not yet started — transient during add-node. Sleep
-				// before next iteration to avoid busy-looping while the
-				// worker comes up.
+			case "initializing", "disabled", "down":
+				// Initial sync still running, or worker not yet started —
+				// transient during add-node. Sync moves the origin to the
+				// slot LSN before it copies any data, so wait_for_sync_event
+				// can return true mid-copy. Wait for "replicating" (sync
+				// done, spock.progress adjusted) so later steps don't read
+				// a placeholder commit timestamp and skip peer transactions.
 				select {
 				case <-ctx.Done():
 					return ctx.Err()

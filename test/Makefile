@@ -115,9 +115,12 @@ GOTESTSUM_CMD = cd $(root_dir) && gotestsum --format testname --
 # Handles suffixes: s, m, h (defaults to m if no suffix). Falls back to 120m on parse failure.
 GO_TIMEOUT := $(shell echo "$(TIMEOUT)" | awk '{t=$$1; n=int(t+0); if(n<=0){print "120m"; exit} u=substr(t,length(n)+1); if(u=="s") tot=n+600; else if(u=="h") tot=n*3600+600; else tot=n*60+600; print int(tot/60) "m"}')
 
+# RUN and SKIP optionally limit which tests run (go test -run / -skip patterns).
+# CI uses them to split the suite into parallel jobs.
 .PHONY: test-integration
 test-integration: ensure-gotestsum ensure-cnpg-plugin
-	$(GOTESTSUM_CMD) -tags integration -v -timeout $(GO_TIMEOUT) ./test/integration/...
+	$(GOTESTSUM_CMD) -tags integration -v -timeout $(GO_TIMEOUT) \
+		$(if $(RUN),-run '$(RUN)') $(if $(SKIP),-skip '$(SKIP)') ./test/integration/...
 
 .PHONY: test-integration-kind
 test-integration-kind: kind-up kind-load-image

@@ -107,6 +107,14 @@ make -C test test-run RUN=TestNodesAddNodeZeroDowntime TIMEOUT=120m
 make -C test test-run RUN="TestNodesRemoveNode|TestResetSpock" TIMEOUT=120m
 ```
 
+### How CI splits the suite
+
+`test-integration` also takes `RUN` and `SKIP` (`go test -run` and `-skip` patterns). CI uses them to run the suite as three parallel jobs per Postgres version, each on its own kind cluster: `install`, `nodes`, and `recovery`. The `recovery` job skips the tests the other two run, so it picks up any new test. The groups are defined in the `integration-tests` matrix in `.github/workflows/test.yaml`. To run one group locally on a new kind cluster:
+
+```shell
+make -C test test-integration-kind RUN='^(TestMultiClusterInstall|TestNodesAddNode|TestNodesRemoveNode|TestLongNodeNames)'
+```
+
 ## Using a Custom Postgres Image
 
 Pass `POSTGRES_IMAGE` to override the default image from `values.yaml`:

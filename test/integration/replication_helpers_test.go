@@ -39,10 +39,12 @@ func waitForReplication(t *testing.T, pods []string) {
 			}
 			ctx, cancel := context.WithTimeout(context.Background(), 120*time.Second)
 			err := wait.Until(ctx, 2*time.Second, func() (bool, error) {
-				_, err := testKube.ExecSQL(dst,
+				// The procedure returns false (not an error) when its
+				// 10s timeout expires, so only "t" means caught up.
+				out, err := testKube.ExecSQL(dst,
 					fmt.Sprintf("CALL spock.wait_for_sync_event(true, '%s', '%s'::pg_lsn, 10);",
 						evt.provider, evt.lsn))
-				return err == nil, nil
+				return err == nil && strings.TrimSpace(out) == "t", nil
 			})
 			cancel()
 			if err != nil {
