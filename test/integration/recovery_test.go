@@ -927,39 +927,12 @@ const missingOriginsSQL = `SELECT count(*) FROM spock.subscription s
 // TestReplicationOriginLossRecovery simulates the state an in-place major
 // upgrade leaves a node in: subscriptions and provider slots survive, but
 // pg_upgrade does not carry over the replication origins, so the apply
-// workers fail. Re-running init-spock should recreate the origins without
-// recreating the subscriptions, and the changes written while replication
-// was down should then arrive.
+// workers fail. Re-running init-spock should recreate the origins at the
+// applied position without recreating the subscriptions, and the changes
+// written while replication was down should then arrive.
 func TestReplicationOriginLossRecovery(t *testing.T) {
 	t.Cleanup(func() { uninstallChart(t) })
-	installChart(t, "distributed-minimal-values.yaml")
-
-	clusterNames := []string{"pgedge-n1", "pgedge-n2"}
-
-	for _, name := range clusterNames {
-		if err := wait.ForClusterHealthy(testKube, name, timeout); err != nil {
-			t.Fatalf("cluster %s not healthy: %v", name, err)
-		}
-	}
-	if err := wait.ForJobComplete(testKube, "pgedge-init-spock", timeout); err != nil {
-		logs, _ := testKube.Logs("job/pgedge-init-spock")
-		t.Fatalf("init-spock job failed: %v\nlogs:\n%s", err, logs)
-	}
-
-	_, err := testKube.ExecSQL("pgedge-n1-1",
-		"CREATE TABLE test_origin_recovery (id int PRIMARY KEY, val text);")
-	if err != nil {
-		t.Fatalf("failed to create test table: %v", err)
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
-	defer cancel()
-	err = wait.Until(ctx, 2*time.Second, func() (bool, error) {
-		_, err := testKube.ExecSQL("pgedge-n2-1", "SELECT 1 FROM test_origin_recovery;")
-		return err == nil, nil
-	})
-	if err != nil {
-		t.Fatal("test table did not replicate to n2")
-	}
+	installOriginTest(t, "test_origin_recovery")
 
 	// sub_id is a hash of the subscription name, so a dropped and recreated
 	// subscription keeps it. sub_created_at is set only on insert.
@@ -974,29 +947,9 @@ func TestReplicationOriginLossRecovery(t *testing.T) {
 	var appliedLSN string
 
 	t.Run("drop_origins", func(t *testing.T) {
-		// Simulate what pg_upgrade leaves behind: the subscription stays
-		// enabled but its origin is gone. Each step runs in its own
-		// transaction, because disabling only stops the apply worker once it
-		// commits.
-		steps := []struct{ name, sql string }{
-			{"disable subscriptions", "SELECT spock.sub_disable(sub_name) FROM spock.subscription;"},
-			{"drop replication origins", dropOriginsSQL},
-			{"enable subscriptions", "SELECT spock.sub_enable(sub_name) FROM spock.subscription;"},
-		}
-		for _, step := range steps {
-			if _, err := testKube.ExecSQL("pgedge-n2-1", step.sql); err != nil {
-				t.Fatalf("failed to %s on n2: %v", step.name, err)
-			}
-		}
-		out, err := testKube.ExecSQL("pgedge-n2-1", missingOriginsSQL)
-		if err != nil {
-			t.Fatalf("failed to count missing origins on n2: %v", err)
-		}
-		if strings.TrimSpace(out) != "1" {
-			t.Fatalf("expected 1 subscription without an origin on n2, got: %s", out)
-		}
+		dropN2Origins(t)
 
-		out, err = testKube.ExecSQL("pgedge-n2-1", `SELECT p.remote_lsn FROM spock.progress p
+		out, err := testKube.ExecSQL("pgedge-n2-1", `SELECT p.remote_lsn FROM spock.progress p
 		  JOIN spock.subscription s ON p.node_id = s.sub_target AND p.remote_node_id = s.sub_origin;`)
 		if err != nil {
 			t.Fatalf("failed to read spock.progress on n2: %v", err)
@@ -1014,19 +967,7 @@ func TestReplicationOriginLossRecovery(t *testing.T) {
 		t.Fatalf("failed to insert on n1: %v", err)
 	}
 
-	t.Run("recovery_via_upgrade", func(t *testing.T) {
-		upgradeChart(t, "distributed-minimal-values.yaml")
-
-		for _, name := range clusterNames {
-			if err := wait.ForClusterHealthy(testKube, name, timeout); err != nil {
-				t.Fatalf("cluster %s not healthy after recovery: %v", name, err)
-			}
-		}
-		if err := wait.ForJobComplete(testKube, "pgedge-init-spock", timeout); err != nil {
-			logs, _ := testKube.Logs("job/pgedge-init-spock")
-			t.Fatalf("init-spock job failed during recovery: %v\nlogs:\n%s", err, logs)
-		}
-	})
+	t.Run("recovery_via_upgrade", recoverViaUpgrade)
 
 	t.Run("origins_restored", func(t *testing.T) {
 		out, err := testKube.ExecSQL("pgedge-n2-1", missingOriginsSQL)
@@ -1041,20 +982,7 @@ func TestReplicationOriginLossRecovery(t *testing.T) {
 	// Recreating the origin at 0/0 would make n1 resend anything n2 applied
 	// but had not confirmed, so init-spock must restore the applied position.
 	t.Run("origin_restored_at_applied_position", func(t *testing.T) {
-		logs, err := testKube.Logs("job/pgedge-init-spock")
-		if err != nil {
-			t.Fatalf("failed to read init-spock logs: %v", err)
-		}
-		want := fmt.Sprintf(`"lsn":%q`, appliedLSN)
-		for _, line := range strings.Split(logs, "\n") {
-			if strings.Contains(line, "recreated missing replication origin") {
-				if !strings.Contains(line, want) {
-					t.Errorf("origin recreated at the wrong position, want %s: %s", want, line)
-				}
-				return
-			}
-		}
-		t.Errorf("init-spock did not log recreating the origin:\n%s", logs)
+		assertOriginRecreatedAt(t, appliedLSN)
 	})
 
 	t.Run("subscription_not_recreated", func(t *testing.T) {
@@ -1069,22 +997,155 @@ func TestReplicationOriginLossRecovery(t *testing.T) {
 	})
 
 	t.Run("outage_changes_arrive", func(t *testing.T) {
-		ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
-		defer cancel()
-		err := wait.Until(ctx, 2*time.Second, func() (bool, error) {
-			out, err := testKube.ExecSQL("pgedge-n2-1",
-				"SELECT val FROM test_origin_recovery WHERE id = 1;")
-			if err != nil {
-				return false, nil
-			}
-			return strings.Contains(out, "during-outage"), nil
-		})
-		if err != nil {
-			t.Error("row written while the origin was missing did not reach n2")
-		}
+		waitForRowOnN2(t, "test_origin_recovery", 1, "during-outage")
 	})
 
 	t.Run("replication_works_after_recovery", func(t *testing.T) {
 		verifyMeshReplication(t, "test_origin_recovery", []string{"pgedge-n1-1", "pgedge-n2-1"}, 100)
 	})
+}
+
+// TestReplicationOriginStaleProgress covers a spock.progress row left behind
+// by an earlier node with the same name. Spock never deletes these rows, so
+// after a node is removed and re-added, its peers keep the old node's position
+// until the new node's first change is applied. Restoring a lost origin to
+// that position would skip the new node's changes, so init-spock must ignore
+// a position recorded before the subscription was created and use 0/0.
+func TestReplicationOriginStaleProgress(t *testing.T) {
+	t.Cleanup(func() { uninstallChart(t) })
+	installOriginTest(t, "test_origin_stale")
+
+	t.Run("drop_origins", func(t *testing.T) {
+		dropN2Origins(t)
+
+		// Make n2's progress row look like it belongs to a previous n1: a
+		// position far ahead of n1's WAL, recorded before the subscription
+		// was created.
+		_, err := testKube.ExecSQL("pgedge-n2-1", `UPDATE spock.progress p
+		    SET remote_lsn = 'FF/0', remote_commit_ts = s.sub_created_at - interval '1 hour'
+		   FROM spock.subscription s
+		  WHERE p.node_id = s.sub_target AND p.remote_node_id = s.sub_origin;`)
+		if err != nil {
+			t.Fatalf("failed to make spock.progress stale on n2: %v", err)
+		}
+	})
+
+	// Skipped if the origin were restored to the stale position.
+	_, err := testKube.ExecSQL("pgedge-n1-1",
+		"INSERT INTO test_origin_stale VALUES (1, 'after-stale');")
+	if err != nil {
+		t.Fatalf("failed to insert on n1: %v", err)
+	}
+
+	t.Run("recovery_via_upgrade", recoverViaUpgrade)
+
+	t.Run("origin_restored_at_zero", func(t *testing.T) {
+		assertOriginRecreatedAt(t, "0/0")
+	})
+
+	t.Run("changes_arrive", func(t *testing.T) {
+		waitForRowOnN2(t, "test_origin_stale", 1, "after-stale")
+	})
+}
+
+// installOriginTest installs the two-node chart and creates a replicated
+// (id int, val text) table.
+func installOriginTest(t *testing.T, table string) {
+	t.Helper()
+	installChart(t, "distributed-minimal-values.yaml")
+	waitForOriginTestClusters(t)
+
+	if _, err := testKube.ExecSQL("pgedge-n1-1",
+		fmt.Sprintf("CREATE TABLE %s (id int PRIMARY KEY, val text);", table)); err != nil {
+		t.Fatalf("failed to create %s: %v", table, err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	err := wait.Until(ctx, 2*time.Second, func() (bool, error) {
+		_, err := testKube.ExecSQL("pgedge-n2-1", fmt.Sprintf("SELECT 1 FROM %s;", table))
+		return err == nil, nil
+	})
+	if err != nil {
+		t.Fatalf("%s did not replicate to n2", table)
+	}
+}
+
+func waitForOriginTestClusters(t *testing.T) {
+	t.Helper()
+	for _, name := range []string{"pgedge-n1", "pgedge-n2"} {
+		if err := wait.ForClusterHealthy(testKube, name, timeout); err != nil {
+			t.Fatalf("cluster %s not healthy: %v", name, err)
+		}
+	}
+	if err := wait.ForJobComplete(testKube, "pgedge-init-spock", timeout); err != nil {
+		logs, _ := testKube.Logs("job/pgedge-init-spock")
+		t.Fatalf("init-spock job failed: %v\nlogs:\n%s", err, logs)
+	}
+}
+
+// dropN2Origins leaves n2 the way pg_upgrade does: its subscription enabled
+// but its replication origin gone. Each step runs in its own transaction,
+// because disabling only stops the apply worker once it commits.
+func dropN2Origins(t *testing.T) {
+	t.Helper()
+	steps := []struct{ name, sql string }{
+		{"disable subscriptions", "SELECT spock.sub_disable(sub_name) FROM spock.subscription;"},
+		{"drop replication origins", dropOriginsSQL},
+		{"enable subscriptions", "SELECT spock.sub_enable(sub_name) FROM spock.subscription;"},
+	}
+	for _, step := range steps {
+		if _, err := testKube.ExecSQL("pgedge-n2-1", step.sql); err != nil {
+			t.Fatalf("failed to %s on n2: %v", step.name, err)
+		}
+	}
+	out, err := testKube.ExecSQL("pgedge-n2-1", missingOriginsSQL)
+	if err != nil {
+		t.Fatalf("failed to count missing origins on n2: %v", err)
+	}
+	if strings.TrimSpace(out) != "1" {
+		t.Fatalf("expected 1 subscription without an origin on n2, got: %s", out)
+	}
+}
+
+// recoverViaUpgrade re-runs init-spock with an unchanged helm upgrade.
+func recoverViaUpgrade(t *testing.T) {
+	upgradeChart(t, "distributed-minimal-values.yaml")
+	waitForOriginTestClusters(t)
+}
+
+// assertOriginRecreatedAt checks that init-spock logged recreating the origin
+// at lsn.
+func assertOriginRecreatedAt(t *testing.T, lsn string) {
+	t.Helper()
+	logs, err := testKube.Logs("job/pgedge-init-spock")
+	if err != nil {
+		t.Fatalf("failed to read init-spock logs: %v", err)
+	}
+	want := fmt.Sprintf(`"lsn":%q`, lsn)
+	for _, line := range strings.Split(logs, "\n") {
+		if strings.Contains(line, "recreated missing replication origin") {
+			if !strings.Contains(line, want) {
+				t.Errorf("origin recreated at the wrong position, want %s: %s", want, line)
+			}
+			return
+		}
+	}
+	t.Errorf("init-spock did not log recreating the origin:\n%s", logs)
+}
+
+func waitForRowOnN2(t *testing.T, table string, id int, val string) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	err := wait.Until(ctx, 2*time.Second, func() (bool, error) {
+		out, err := testKube.ExecSQL("pgedge-n2-1",
+			fmt.Sprintf("SELECT val FROM %s WHERE id = %d;", table, id))
+		if err != nil {
+			return false, nil
+		}
+		return strings.Contains(out, val), nil
+	})
+	if err != nil {
+		t.Errorf("row %d (%s) did not reach n2", id, val)
+	}
 }
