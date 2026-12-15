@@ -124,7 +124,7 @@ CloudNativePG supports in-place major version upgrades using its [Offline In-Pla
 
 Do not change the chart-wide `clusterSpec.imageName` to upgrade every node at once. All nodes then shut down together, so they stop consuming each other's replication slots, and `pg_upgrade` can reject those slots with `The slot "spk_..." has not consumed the WAL yet`. A zero `replication_lag_bytes` in `spock.lag_tracker` does not detect this problem.
 
-`pg_upgrade` does not carry over Spock's replication origins. Until the origins are recreated, every subscription on the upgraded node shows `down` in `spock.sub_show_status()`, and the Postgres logs repeat `ERROR: replication origin "spk_..." does not exist`. The `init-spock` job that runs at the end of each `helm upgrade` recreates any missing origin, and the subscriptions then resume from where their provider's replication slot left off. See [#95](https://github.com/pgEdge/pgedge-helm/issues/95) for details.
+`pg_upgrade` does not carry over Spock's replication origins. Until the origins are recreated, every subscription on the upgraded node shows `down` in `spock.sub_show_status()`, and the Postgres logs repeat `ERROR: replication origin "spk_..." does not exist`. The `init-spock` job that runs at the end of each `helm upgrade` recreates any missing origin at the position the node last recorded as applied in `spock.progress`, which `pg_upgrade` keeps. The subscriptions then resume from that position, so the node does not apply the same changes twice. See [#95](https://github.com/pgEdge/pgedge-helm/issues/95) for details.
 
 For example, given the following two node configuration running Postgres 18:
 
@@ -198,6 +198,8 @@ Upgrade each node in turn as follows.
     ```
 
     If the query returns rows, for example because the `init-spock` job failed or timed out, check the job logs with `kubectl logs job/pgedge-init-spock` and run `helm upgrade` again with the same values.
+
+    In a [multi-cluster deployment](../multicluster.md), only the release with `pgEdge.initSpock: true` runs the `init-spock` job. If you upgraded a node in a release with `pgEdge.initSpock: false`, its origins stay missing until that job runs. Run `helm upgrade` with unchanged values for the release that has `pgEdge.initSpock: true`, against the Kubernetes context of the cluster it is installed in. Then run the query above on the upgraded node.
 
 4.  Confirm that every subscription is `replicating` on **every** node, not only the one you upgraded:
 

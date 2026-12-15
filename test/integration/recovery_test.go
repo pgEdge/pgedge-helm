@@ -961,10 +961,17 @@ func TestReplicationOriginLossRecovery(t *testing.T) {
 		t.Fatal("test table did not replicate to n2")
 	}
 
-	subBefore, err := testKube.ExecSQL("pgedge-n2-1", "SELECT sub_id FROM spock.subscription;")
+	// sub_id is a hash of the subscription name, so a dropped and recreated
+	// subscription keeps it. sub_created_at is set only on insert.
+	subBefore, err := testKube.ExecSQL("pgedge-n2-1", "SELECT sub_created_at FROM spock.subscription;")
 	if err != nil {
 		t.Fatalf("failed to query subscription on n2: %v", err)
 	}
+
+	// The position n2 has applied from n1, which init-spock must restore the
+	// origin to. Read after the origin is dropped, once the apply worker has
+	// stopped and flushed its progress.
+	var appliedLSN string
 
 	t.Run("drop_origins", func(t *testing.T) {
 		// Simulate what pg_upgrade leaves behind: the subscription stays
@@ -987,6 +994,16 @@ func TestReplicationOriginLossRecovery(t *testing.T) {
 		}
 		if strings.TrimSpace(out) != "1" {
 			t.Fatalf("expected 1 subscription without an origin on n2, got: %s", out)
+		}
+
+		out, err = testKube.ExecSQL("pgedge-n2-1", `SELECT p.remote_lsn FROM spock.progress p
+		  JOIN spock.subscription s ON p.node_id = s.sub_target AND p.remote_node_id = s.sub_origin;`)
+		if err != nil {
+			t.Fatalf("failed to read spock.progress on n2: %v", err)
+		}
+		appliedLSN = strings.TrimSpace(out)
+		if appliedLSN == "" || appliedLSN == "0/0" {
+			t.Fatalf("expected spock.progress on n2 to record an applied position, got %q", appliedLSN)
 		}
 	})
 
@@ -1021,13 +1038,32 @@ func TestReplicationOriginLossRecovery(t *testing.T) {
 		}
 	})
 
+	// Recreating the origin at 0/0 would make n1 resend anything n2 applied
+	// but had not confirmed, so init-spock must restore the applied position.
+	t.Run("origin_restored_at_applied_position", func(t *testing.T) {
+		logs, err := testKube.Logs("job/pgedge-init-spock")
+		if err != nil {
+			t.Fatalf("failed to read init-spock logs: %v", err)
+		}
+		want := fmt.Sprintf(`"lsn":%q`, appliedLSN)
+		for _, line := range strings.Split(logs, "\n") {
+			if strings.Contains(line, "recreated missing replication origin") {
+				if !strings.Contains(line, want) {
+					t.Errorf("origin recreated at the wrong position, want %s: %s", want, line)
+				}
+				return
+			}
+		}
+		t.Errorf("init-spock did not log recreating the origin:\n%s", logs)
+	})
+
 	t.Run("subscription_not_recreated", func(t *testing.T) {
-		subAfter, err := testKube.ExecSQL("pgedge-n2-1", "SELECT sub_id FROM spock.subscription;")
+		subAfter, err := testKube.ExecSQL("pgedge-n2-1", "SELECT sub_created_at FROM spock.subscription;")
 		if err != nil {
 			t.Fatalf("failed to query subscription on n2: %v", err)
 		}
 		if strings.TrimSpace(subAfter) != strings.TrimSpace(subBefore) {
-			t.Errorf("subscription was recreated: sub_id before %s, after %s",
+			t.Errorf("subscription was recreated: sub_created_at before %s, after %s",
 				strings.TrimSpace(subBefore), strings.TrimSpace(subAfter))
 		}
 	})

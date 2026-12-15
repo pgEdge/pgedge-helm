@@ -206,18 +206,9 @@ func (s *Subscription) Update(ctx context.Context) error {
 		return fmt.Errorf("repair mode for subscription update %s: %w", s.subName(), err)
 	}
 
-	var recreatedOrigin string
+	var recreatedOrigin, recreatedAt string
 	if !s.originExists {
-		// The origin starts at 0/0, so the apply worker resumes from the
-		// provider slot's confirmed position, which pg_upgrade preserves.
-		var originName string
-		err = tx.QueryRow(ctx, `
-			SELECT s.sub_slot_name::text
-			  FROM spock.subscription s
-			 WHERE s.sub_name = $1
-			   AND NOT EXISTS (SELECT 1 FROM pg_replication_origin o WHERE o.roname = s.sub_slot_name)`,
-			s.subName(),
-		).Scan(&originName)
+		originName, appliedLSN, err := missingOrigin(ctx, tx, s.subName())
 		switch {
 		case errors.Is(err, pgx.ErrNoRows):
 			// Recreated since Refresh; nothing to do.
@@ -227,7 +218,13 @@ func (s *Subscription) Update(ctx context.Context) error {
 			if _, err := tx.Exec(ctx, `SELECT pg_replication_origin_create($1)`, originName); err != nil {
 				return fmt.Errorf("create replication origin %s for subscription %s: %w", originName, s.subName(), err)
 			}
-			recreatedOrigin = originName
+			if appliedLSN != "" {
+				_, err := tx.Exec(ctx, `SELECT pg_replication_origin_advance($1, $2::pg_lsn)`, originName, appliedLSN)
+				if err != nil {
+					return fmt.Errorf("advance replication origin %s to %s: %w", originName, appliedLSN, err)
+				}
+			}
+			recreatedOrigin, recreatedAt = originName, appliedLSN
 		}
 	}
 
@@ -242,12 +239,39 @@ func (s *Subscription) Update(ctx context.Context) error {
 		return fmt.Errorf("commit subscription update %s: %w", s.subName(), err)
 	}
 	if recreatedOrigin != "" {
-		slog.Info("recreated missing replication origin", "sub", s.subName(), "origin", recreatedOrigin)
+		if recreatedAt == "" {
+			recreatedAt = "0/0"
+		}
+		slog.Info("recreated missing replication origin",
+			"sub", s.subName(), "origin", recreatedOrigin, "lsn", recreatedAt)
 	}
 	if !s.enabled {
 		slog.Info("enabled subscription", "sub", s.subName())
 	}
 	return nil
+}
+
+// missingOrigin returns a subscription's missing origin name and the LSN to
+// recreate it at, or pgx.ErrNoRows if the origin exists. At 0/0 the provider
+// would resend changes applied but not yet confirmed, so the position comes
+// from spock.progress, which pg_upgrade keeps and which never runs ahead of
+// the origin. Spock 6 has no remote_lsn column, hence to_jsonb (empty → 0/0).
+func missingOrigin(ctx context.Context, tx pgx.Tx, subName string) (originName, appliedLSN string, err error) {
+	err = tx.QueryRow(ctx, `
+		SELECT s.sub_slot_name::text,
+		       coalesce((
+		         SELECT (to_jsonb(p) ->> 'remote_lsn')
+		           FROM spock.progress p
+		          WHERE p.node_id = s.sub_target
+		            AND p.remote_node_id = s.sub_origin
+		            AND (to_jsonb(p) ->> 'remote_lsn')::pg_lsn > '0/0'::pg_lsn
+		       ), '')
+		  FROM spock.subscription s
+		 WHERE s.sub_name = $1
+		   AND NOT EXISTS (SELECT 1 FROM pg_replication_origin o WHERE o.roname = s.sub_slot_name)`,
+		subName,
+	).Scan(&originName, &appliedLSN)
+	return originName, appliedLSN, err
 }
 
 func (s *Subscription) Delete(ctx context.Context) error {
