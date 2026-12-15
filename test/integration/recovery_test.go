@@ -892,3 +892,163 @@ func TestInvalidatedSlotRecovery(t *testing.T) {
 		}
 	})
 }
+
+// dropOriginsSQL drops the replication origin of every subscription,
+// retrying until the apply workers of the (already disabled) subscriptions
+// have exited and released them. Run it in its own transaction after the
+// subscriptions are disabled, so the workers see the change.
+var dropOriginsSQL = `DO $body$
+DECLARE
+  r RECORD;
+  attempts INT;
+BEGIN
+  FOR r IN SELECT sub_slot_name FROM spock.subscription
+  LOOP
+    attempts := 0;
+    LOOP
+      BEGIN
+        PERFORM pg_replication_origin_drop(r.sub_slot_name);
+        EXIT;
+      EXCEPTION WHEN object_in_use THEN
+        attempts := attempts + 1;
+        IF attempts > 20 THEN
+          RAISE EXCEPTION 'failed to drop origin % after 20 attempts', r.sub_slot_name;
+        END IF;
+        PERFORM pg_sleep(0.5);
+      END;
+    END LOOP;
+  END LOOP;
+END $body$;`
+
+// missingOriginsSQL counts subscriptions without a replication origin.
+const missingOriginsSQL = `SELECT count(*) FROM spock.subscription s
+  WHERE NOT EXISTS (SELECT 1 FROM pg_replication_origin o WHERE o.roname = s.sub_slot_name);`
+
+// TestReplicationOriginLossRecovery simulates the state an in-place major
+// upgrade leaves a node in: subscriptions and provider slots survive, but
+// pg_upgrade does not carry over the replication origins, so the apply
+// workers fail. Re-running init-spock should recreate the origins without
+// recreating the subscriptions, and the changes written while replication
+// was down should then arrive.
+func TestReplicationOriginLossRecovery(t *testing.T) {
+	t.Cleanup(func() { uninstallChart(t) })
+	installChart(t, "distributed-minimal-values.yaml")
+
+	clusterNames := []string{"pgedge-n1", "pgedge-n2"}
+
+	for _, name := range clusterNames {
+		if err := wait.ForClusterHealthy(testKube, name, timeout); err != nil {
+			t.Fatalf("cluster %s not healthy: %v", name, err)
+		}
+	}
+	if err := wait.ForJobComplete(testKube, "pgedge-init-spock", timeout); err != nil {
+		logs, _ := testKube.Logs("job/pgedge-init-spock")
+		t.Fatalf("init-spock job failed: %v\nlogs:\n%s", err, logs)
+	}
+
+	_, err := testKube.ExecSQL("pgedge-n1-1",
+		"CREATE TABLE test_origin_recovery (id int PRIMARY KEY, val text);")
+	if err != nil {
+		t.Fatalf("failed to create test table: %v", err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	err = wait.Until(ctx, 2*time.Second, func() (bool, error) {
+		_, err := testKube.ExecSQL("pgedge-n2-1", "SELECT 1 FROM test_origin_recovery;")
+		return err == nil, nil
+	})
+	if err != nil {
+		t.Fatal("test table did not replicate to n2")
+	}
+
+	subBefore, err := testKube.ExecSQL("pgedge-n2-1", "SELECT sub_id FROM spock.subscription;")
+	if err != nil {
+		t.Fatalf("failed to query subscription on n2: %v", err)
+	}
+
+	t.Run("drop_origins", func(t *testing.T) {
+		// Simulate what pg_upgrade leaves behind: the subscription stays
+		// enabled but its origin is gone. Each step runs in its own
+		// transaction, because disabling only stops the apply worker once it
+		// commits.
+		steps := []struct{ name, sql string }{
+			{"disable subscriptions", "SELECT spock.sub_disable(sub_name) FROM spock.subscription;"},
+			{"drop replication origins", dropOriginsSQL},
+			{"enable subscriptions", "SELECT spock.sub_enable(sub_name) FROM spock.subscription;"},
+		}
+		for _, step := range steps {
+			if _, err := testKube.ExecSQL("pgedge-n2-1", step.sql); err != nil {
+				t.Fatalf("failed to %s on n2: %v", step.name, err)
+			}
+		}
+		out, err := testKube.ExecSQL("pgedge-n2-1", missingOriginsSQL)
+		if err != nil {
+			t.Fatalf("failed to count missing origins on n2: %v", err)
+		}
+		if strings.TrimSpace(out) != "1" {
+			t.Fatalf("expected 1 subscription without an origin on n2, got: %s", out)
+		}
+	})
+
+	// Written while n2 cannot apply changes; must arrive after recovery.
+	_, err = testKube.ExecSQL("pgedge-n1-1",
+		"INSERT INTO test_origin_recovery VALUES (1, 'during-outage');")
+	if err != nil {
+		t.Fatalf("failed to insert on n1: %v", err)
+	}
+
+	t.Run("recovery_via_upgrade", func(t *testing.T) {
+		upgradeChart(t, "distributed-minimal-values.yaml")
+
+		for _, name := range clusterNames {
+			if err := wait.ForClusterHealthy(testKube, name, timeout); err != nil {
+				t.Fatalf("cluster %s not healthy after recovery: %v", name, err)
+			}
+		}
+		if err := wait.ForJobComplete(testKube, "pgedge-init-spock", timeout); err != nil {
+			logs, _ := testKube.Logs("job/pgedge-init-spock")
+			t.Fatalf("init-spock job failed during recovery: %v\nlogs:\n%s", err, logs)
+		}
+	})
+
+	t.Run("origins_restored", func(t *testing.T) {
+		out, err := testKube.ExecSQL("pgedge-n2-1", missingOriginsSQL)
+		if err != nil {
+			t.Fatalf("failed to count missing origins on n2: %v", err)
+		}
+		if strings.TrimSpace(out) != "0" {
+			t.Errorf("expected every subscription on n2 to have an origin, %s missing", strings.TrimSpace(out))
+		}
+	})
+
+	t.Run("subscription_not_recreated", func(t *testing.T) {
+		subAfter, err := testKube.ExecSQL("pgedge-n2-1", "SELECT sub_id FROM spock.subscription;")
+		if err != nil {
+			t.Fatalf("failed to query subscription on n2: %v", err)
+		}
+		if strings.TrimSpace(subAfter) != strings.TrimSpace(subBefore) {
+			t.Errorf("subscription was recreated: sub_id before %s, after %s",
+				strings.TrimSpace(subBefore), strings.TrimSpace(subAfter))
+		}
+	})
+
+	t.Run("outage_changes_arrive", func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+		defer cancel()
+		err := wait.Until(ctx, 2*time.Second, func() (bool, error) {
+			out, err := testKube.ExecSQL("pgedge-n2-1",
+				"SELECT val FROM test_origin_recovery WHERE id = 1;")
+			if err != nil {
+				return false, nil
+			}
+			return strings.Contains(out, "during-outage"), nil
+		})
+		if err != nil {
+			t.Error("row written while the origin was missing did not reach n2")
+		}
+	})
+
+	t.Run("replication_works_after_recovery", func(t *testing.T) {
+		verifyMeshReplication(t, "test_origin_recovery", []string{"pgedge-n1-1", "pgedge-n2-1"}, 100)
+	})
+}

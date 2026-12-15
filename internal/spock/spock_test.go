@@ -824,3 +824,35 @@ func TestCheckSlotHealth(t *testing.T) {
 		})
 	}
 }
+
+func TestSubscriptionStatus(t *testing.T) {
+	cases := []struct {
+		name         string
+		enabled      bool
+		originExists bool
+		wantUpdate   bool
+		wantReason   string
+	}{
+		{"healthy", true, true, false, ""},
+		{"disabled", false, true, true, "subscription is disabled"},
+		{"origin missing after pg_upgrade", true, false, true, "replication origin missing"},
+		{"disabled and origin missing", false, false, true, "subscription is disabled; replication origin missing"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := subscriptionStatus(tc.enabled, tc.originExists)
+			if !got.Exists {
+				t.Error("Exists = false, want true")
+			}
+			if got.NeedsRecreate {
+				t.Error("NeedsRecreate = true, want false")
+			}
+			if got.NeedsUpdate != tc.wantUpdate {
+				t.Errorf("NeedsUpdate = %v, want %v", got.NeedsUpdate, tc.wantUpdate)
+			}
+			if got.Reason != tc.wantReason {
+				t.Errorf("Reason = %q, want %q", got.Reason, tc.wantReason)
+			}
+		})
+	}
+}

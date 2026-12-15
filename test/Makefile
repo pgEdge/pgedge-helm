@@ -149,7 +149,7 @@ test-nodes: ensure-gotestsum kind-load-image
 .PHONY: test-recovery
 test-recovery: ensure-gotestsum kind-load-image
 	$(GOTESTSUM_CMD) -tags integration -v -timeout $(GO_TIMEOUT) \
-		-run "TestSlotLoss|TestOrphanSlot|TestResetSpock|TestIdempotent" ./test/integration/...
+		-run "TestSlotLoss|TestReplicationOriginLoss|TestOrphanSlot|TestResetSpock|TestIdempotent" ./test/integration/...
 
 .PHONY: test-reset
 test-reset: ensure-gotestsum kind-load-image
