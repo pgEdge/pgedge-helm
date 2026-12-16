@@ -274,7 +274,7 @@ pgEdge:
 
 ## Post-quantum key exchange
 
-PostgreSQL 18 adds the `ssl_groups` setting, which lists the TLS key exchange groups the server accepts. On nodes running a pgEdge Postgres image tagged 18 or later, the chart sets `ssl_groups` to `pgEdge.sslGroups`, which defaults to `X25519MLKEM768:X25519:prime256v1`. `X25519MLKEM768` combines the classical X25519 exchange with the post-quantum ML-KEM-768, so recorded traffic stays protected against a future quantum computer. PostgreSQL applies the setting on a configuration reload, so changing it doesn't restart pods.
+PostgreSQL 18 adds the `ssl_groups` setting, which lists the TLS key exchange groups the server accepts. On nodes running a pgEdge Postgres image tagged 18 or later, the chart sets `ssl_groups` to `pgEdge.sslGroups`, which defaults to `?X25519MLKEM768:X25519:prime256v1`. `X25519MLKEM768` combines the classical X25519 exchange with the post-quantum ML-KEM-768, so recorded traffic stays protected against a future quantum computer. PostgreSQL applies the setting on a configuration reload, so changing it doesn't restart pods.
 
 A connection uses the hybrid group only when the client offers it too:
 
@@ -283,6 +283,8 @@ A connection uses the hybrid group only when the client offers it too:
 - Your own clients use it if their TLS library offers it, for example OpenSSL 3.5 or later with its default group list, or Go 1.24 or later. On systems with a crypto policy, such as RHEL 9, the policy must allow it, for example `DEFAULT:PQ`.
 
 Keep the classical groups in the list. Without `X25519` and `prime256v1`, clients that don't offer the hybrid group can't connect, and Spock replication between nodes stops.
+
+The hybrid group needs OpenSSL 3.5 or later on the server. Older pgEdge Postgres 18 images, such as `18.0-spock5.0.3-standard`, ship OpenSSL 3.2, and PostgreSQL doesn't start if `ssl_groups` lists a group that OpenSSL doesn't know. The `?` in front of `X25519MLKEM768` marks it as optional: OpenSSL skips it when it isn't available, so these nodes start and use `X25519`. Keep the `?` if you change the list and any node might run an older image.
 
 The chart doesn't set `ssl_groups` on:
 
@@ -320,5 +322,5 @@ The following table lists all available options and their descriptions.
 | pgEdge.initSpockJobConfig.timeout | int | `7200` | Maximum time (in seconds) for the init-spock job to complete. Increase for large databases where initial sync may take longer. |
 | pgEdge.nodes | list | `[]` | Configuration for each node in the pgEdge cluster. Each node will be deployed as a separate CloudNativePG Cluster. |
 | pgEdge.provisionCerts | bool | `true` | Whether to deploy cert-manager to manage TLS certificates for the cluster. If false, you must provide your own TLS certificates by creating the secrets defined in `clusterSpec.certificates.clientCASecret` and `clusterSpec.certificates.replicationTLSSecret`, and set `certificates.serverTLSSecret` and `certificates.serverCASecret` in each node's `clusterSpec`. |
-| pgEdge.sslGroups | string | `"X25519MLKEM768:X25519:prime256v1"` | TLS key exchange groups that PostgreSQL offers, set as `ssl_groups` on nodes running a pgEdge Postgres image tagged 18 or later. The default offers hybrid post-quantum key exchange (X25519MLKEM768) with classical fallbacks. Set to "" to leave `ssl_groups` at the PostgreSQL default. A node that sets `ssl_groups` in its parameters keeps its value. |
+| pgEdge.sslGroups | string | `"?X25519MLKEM768:X25519:prime256v1"` | TLS key exchange groups that PostgreSQL offers, set as `ssl_groups` on nodes running a pgEdge Postgres image tagged 18 or later. The default offers hybrid post-quantum key exchange (X25519MLKEM768) with classical fallbacks. The `?` makes the hybrid group optional, so images with OpenSSL older than 3.5 still start and use X25519. Set to "" to leave `ssl_groups` at the PostgreSQL default. A node that sets `ssl_groups` in its parameters keeps its value. |
 | pgEdge.verifyServerCerts | string | `""` | Whether Spock replication and the init-spock job verify each node's server certificate and hostname (`sslmode=verify-full`) and require TLS 1.3. If not set, they verify only when `provisionCerts` is true, no node sets `certificates.serverTLSSecret` or `certificates.serverCASecret` in its `clusterSpec`, and there are no `externalNodes`. Otherwise they use `sslmode=require`, which encrypts but doesn't check the server certificate. Set to true to verify in those setups too, once every node serves a certificate signed by the CA in the client CA secret's `ca.crt`, or to false to turn verification off. The init-spock job moves existing subscriptions to the matching settings when this changes. |

@@ -281,7 +281,8 @@ func TestSSLGroupsDefault(t *testing.T) {
 		if cluster == nil {
 			t.Fatalf("%s Cluster not found", name)
 		}
-		want := "X25519MLKEM768:X25519:prime256v1"
+		// "?" keeps images without OpenSSL 3.5 starting.
+		want := "?X25519MLKEM768:X25519:prime256v1"
 		if got := getNestedString(cluster, "spec", "postgresql", "parameters", "ssl_groups"); got != want {
 			t.Errorf("%s: expected ssl_groups=%q, got %q", name, want, got)
 		}
