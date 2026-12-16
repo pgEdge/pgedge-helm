@@ -105,9 +105,10 @@
 {{- /* offer hybrid post-quantum key exchange (pgEdge.sslGroups), unless the
        user set ssl_groups explicitly. Only for pgEdge Postgres images
        (pgedge-postgres or pgedge-postgres-internal) tagged 18 or later:
-       PostgreSQL 16 and 17 don't know ssl_groups and won't start with it, and
-       the groups need OpenSSL 3.5+, which those images ship. A digest, a
-       custom image or an image catalog is left alone. */ -}}
+       PostgreSQL 16 and 17 don't know ssl_groups and won't start with it. The
+       hybrid group needs OpenSSL 3.5+, which older 18.x images don't ship, so
+       the default marks it optional with "?". A digest, a custom image or an
+       image catalog is left alone. */ -}}
 {{- $sslGroups := $.Values.pgEdge.sslGroups | default "" -}}
 {{- if and $sslGroups (not (hasKey $merged.postgresql.parameters "ssl_groups")) -}}
   {{- $image := last (splitList "/" ($merged.imageName | default "")) -}}
