@@ -30,10 +30,10 @@ Moving the CA to a new key means reissuing every certificate it signed. Connecti
 
     If you deploy with `helm template`, for example with Argo CD, don't run the `kubectl patch` command, because your next sync would restore the old size. Instead, set `pgEdge.caKeySize: 384` in the values that your deployment uses, sync, and then delete the secret.
 
-2. Reissue the client certificates and the nodes' server certificates, so that they're signed by the new CA. The list picks up every `<appName>-<node>-server-cert` Certificate in the namespace, if the chart issues them, including those for `externalNodes`. Spock verifies the servers against the new CA once the client certificates are reissued, so the server certificates must move too:
+2. Reissue every certificate that the CA signed, so that they're signed by the new CA. That's the client certificates and, if the chart issues them, the nodes' server certificates, including those for `externalNodes`. Spock verifies the servers against the new CA once the client certificates are reissued, so the server certificates must move too. The list picks the Certificates issued by the chart's `client-ca-issuer`, so other certificates in the namespace are left alone:
 
     ```shell
-    certs() { echo streaming-replica-client-cert pgedge-client-cert admin-client-cert app-client-cert $(kubectl -n <namespace> get certificates -o name | grep -- '-server-cert$' | cut -d/ -f2); }
+    certs() { kubectl -n <namespace> get certificates -o jsonpath='{range .items[?(@.spec.issuerRef.name=="client-ca-issuer")]}{.metadata.name}{" "}{end}'; }
     cmctl renew $(certs) -n <namespace>
     ```
 
