@@ -70,7 +70,7 @@ For more information about configuring CloudNativePG, see the [CloudNativePG doc
 
 ## Users and authentication
 
-The chart creates several PostgreSQL roles, each with a specific purpose. Role management is built on top of CloudNativePG's [PostgreSQL Role Management roles](https://cloudnative-pg.io/docs/1.30/declarative_role_management) and [Bootstrap](https://cloudnative-pg.io/docs/1.30/bootstrap/) configuration.
+The chart creates several PostgreSQL roles, each with a specific purpose. Role management is built on top of CloudNativePG's [PostgreSQL Role Management roles](https://cloudnative-pg.io/docs/1.31/declarative_role_management) and [Bootstrap](https://cloudnative-pg.io/docs/1.31/bootstrap/) configuration.
 
 | Role | Purpose | Authentication | Configurable |
 |------|---------|---------------|--------------|
@@ -147,6 +147,12 @@ pgEdge:
 ```
 
 New roles need corresponding `pg_hba` entries to connect. Add them to the `pg_hba` list in your values file.
+
+Starting with CloudNativePG 1.31, the operator revokes `CONNECT` from `PUBLIC` on the application database of a new node, so a role that is not a superuser and does not own the database cannot connect to it until you grant `CONNECT`. Nodes created with an earlier operator version keep their existing privileges. After the role exists, run this on each node as the admin user:
+
+```sql
+GRANT CONNECT ON DATABASE app TO readonly;
+```
 
 ### Password authentication
 
