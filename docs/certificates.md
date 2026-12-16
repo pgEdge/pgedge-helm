@@ -30,24 +30,25 @@ Moving the CA to a new key means reissuing every certificate it signed. Connecti
 
     If you deploy with `helm template`, for example with Argo CD, don't run the `kubectl patch` command, because your next sync would restore the old size. Instead, set `pgEdge.caKeySize: 384` in the values that your deployment uses, sync, and then delete the secret.
 
-2. Reissue the client certificates, so that they're signed by the new CA:
+2. Reissue the client certificates and the nodes' server certificates, so that they're signed by the new CA. The list picks up every `<appName>-<node>-server-cert` Certificate in the namespace, if the chart issues them, including those for `externalNodes`. Spock verifies the servers against the new CA once the client certificates are reissued, so the server certificates must move too:
 
     ```shell
-    cmctl renew streaming-replica-client-cert pgedge-client-cert admin-client-cert app-client-cert -n <namespace>
+    certs() { echo streaming-replica-client-cert pgedge-client-cert admin-client-cert app-client-cert $(kubectl -n <namespace> get certificates -o name | grep -- '-server-cert$' | cut -d/ -f2); }
+    cmctl renew $(certs) -n <namespace>
     ```
 
-    `cmctl renew` only starts the reissue. Check that each client certificate is now signed by the new CA, and repeat until all four lines end with `OK`. If a certificate still doesn't end with `OK` after a minute, it was being reissued when you replaced the CA: run `cmctl renew <certificate> -n <namespace>` with the name the check printed, and check again. The check reads the secrets; the pods pick up the reissued certificates within about a minute after it passes.
+    `cmctl renew` only starts the reissue. Check that each certificate is now signed by the new CA, and repeat until every line ends with `OK`. If a certificate still doesn't end with `OK` after a minute, it was being reissued when you replaced the CA: run `cmctl renew <certificate> -n <namespace>` with the name the check printed, and check again. The check reads the secrets; the pods pick up the reissued certificates within about a minute after it passes.
 
     ```shell
     kubectl -n <namespace> get secret client-ca-key-pair -o jsonpath='{.data.tls\.crt}' | base64 -d > new-ca.crt
-    for s in streaming-replica-client-cert pgedge-client-cert admin-client-cert app-client-cert; do
+    for s in $(certs); do
       echo "$s: $(kubectl -n <namespace> get secret $s -o jsonpath='{.data.tls\.crt}' | base64 -d | openssl verify -CAfile new-ca.crt 2>&1 | tail -1)"
     done
     ```
 
 3. Set `pgEdge.caKeySize: 384` in your values, and run `helm upgrade`. If you deploy with `helm template`, you already set it in step 1.
 
-4. For multi-cluster deployments, once the check in step 2 passes, copy the new `client-ca-key-pair` secret and the client certificate secrets to the other clusters again, as described in [Multi-cluster Deployments](multicluster.md).
+4. For multi-cluster deployments, once the check in step 2 passes, copy the new `client-ca-key-pair` secret, the client certificate secrets and the server certificate secrets of the other clusters' nodes to those clusters again, as described in [Multi-cluster Deployments](multicluster.md).
 
 5. If an application connects with a copy of `app-client-cert` or `admin-client-cert`, for example in another namespace or outside Kubernetes, give it the reissued certificate and key once the check in step 2 passes, and restart or reload it. Copies signed by the old CA no longer authenticate.
 
