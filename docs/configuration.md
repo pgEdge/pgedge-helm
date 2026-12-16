@@ -148,7 +148,7 @@ pgEdge:
 
 New roles need corresponding `pg_hba` entries to connect. Add them to the `pg_hba` list in your values file.
 
-Starting with CloudNativePG 1.31, the operator revokes `CONNECT` from `PUBLIC` on the application database of a new node, so a role that is not a superuser and does not own the database cannot connect to it until you grant `CONNECT`. Nodes created with an earlier operator version keep their existing privileges. After the role exists, run this on each node as the admin user:
+Starting with CloudNativePG 1.31, when the operator creates the application database of a new node, for example with `initdb`, it revokes `CONNECT` from `PUBLIC` on that database. A role that is not a superuser and does not own the database then cannot connect to it until you grant `CONNECT`. A node bootstrapped from another cluster or a backup, such as with `recovery`, keeps the privileges of its source database, and nodes created with an earlier operator version keep their existing privileges. After the role exists, run this on each node as the admin user, replacing `app` with your database name if you changed `initdb.database`:
 
 ```sql
 GRANT CONNECT ON DATABASE app TO readonly;
