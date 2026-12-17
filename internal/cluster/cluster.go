@@ -40,7 +40,8 @@ func getClusters(ctx context.Context, client dynamic.Interface, namespace, appNa
 	return names, nil
 }
 
-// waitForAll polls until all CNPG clusters with the app label are healthy.
+// waitForAll polls until all CNPG clusters with the app label are ready (see
+// clusterReady).
 func waitForAll(ctx context.Context, client dynamic.Interface, namespace, appName string) error {
 	for {
 		list, err := client.Resource(cnpgGVR).Namespace(namespace).List(ctx, metav1.ListOptions{
@@ -54,9 +55,7 @@ func waitForAll(ctx context.Context, client dynamic.Interface, namespace, appNam
 		default:
 			allHealthy := true
 			for _, item := range list.Items {
-				phase, _, _ := unstructured.NestedString(item.Object, "status", "phase")
-				if phase != healthyPhase {
-					slog.Info("waiting for cluster", "name", item.GetName(), "phase", phase)
+				if !clusterReady(item) {
 					allHealthy = false
 				}
 			}
@@ -72,6 +71,28 @@ func waitForAll(ctx context.Context, client dynamic.Interface, namespace, appNam
 		case <-time.After(5 * time.Second):
 		}
 	}
+}
+
+// clusterReady reports whether a cluster is healthy and runs on its data on
+// the image in its spec. After an image change, CloudNativePG can report the
+// cluster as healthy, with status.image already on the new image, before it
+// starts an in-place major upgrade. status.pgDataImageInfo.image stays on the
+// old image until pg_upgrade finishes. Clusters that use an image catalog have
+// no spec.imageName, and older CloudNativePG versions have no
+// pgDataImageInfo; both skip the image check.
+func clusterReady(item unstructured.Unstructured) bool {
+	phase, _, _ := unstructured.NestedString(item.Object, "status", "phase")
+	want, _, _ := unstructured.NestedString(item.Object, "spec", "imageName")
+	have, _, _ := unstructured.NestedString(item.Object, "status", "pgDataImageInfo", "image")
+	switch {
+	case phase != healthyPhase:
+		slog.Info("waiting for cluster", "name", item.GetName(), "phase", phase)
+		return false
+	case want != "" && have != "" && have != want:
+		slog.Info("waiting for cluster image", "name", item.GetName(), "image", have, "want", want)
+		return false
+	}
+	return true
 }
 
 // WaitForAll creates an in-cluster K8s client and waits for all CNPG clusters.

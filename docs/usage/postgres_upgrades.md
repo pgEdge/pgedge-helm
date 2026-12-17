@@ -184,7 +184,7 @@ Upgrade each node in turn as follows.
 
     CloudNativePG runs `pg_upgrade` and replaces the node's pods. You can monitor progress using `kubectl get clusters` or `kubectl cnpg status pgedge-n1`.
 
-    `helm upgrade` does not return until the upgrade finishes and the `init-spock` job completes. If that takes longer than the Helm timeout (5 minutes by default), Helm marks the release as failed even though the upgrade continues. Pass a `--timeout` longer than you expect the upgrade to take, for example `--timeout 30m`.
+    `helm upgrade` does not return until the `init-spock` job completes. The job waits until every node reports `Cluster in healthy state` and its data runs on the image in its spec, so it waits for `pg_upgrade` to finish even if CloudNativePG starts the upgrade after the job does. If that takes longer than the Helm timeout (5 minutes by default), Helm marks the release as failed even though the upgrade continues. Pass a `--timeout` longer than you expect the upgrade to take, for example `--timeout 30m`.
 
 3.  Once `helm upgrade` returns and the node reports `Cluster in healthy state`, confirm that the `init-spock` job recreated the node's Spock replication origins. The job logs `recreated missing replication origin` for each origin it recreates. The following query lists any subscription that still has no origin, and should return no rows. Run it in the database Spock replicates (`app` by default):
 

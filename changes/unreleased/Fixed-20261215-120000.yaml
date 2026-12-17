@@ -1,3 +1,3 @@
 kind: Fixed
-body: The `init-spock` job now recreates missing Spock replication origins for existing subscriptions, at the position the node last recorded as applied in `spock.progress`. `pg_upgrade` does not carry these origins over, so after an in-place major upgrade every subscription on the upgraded node stayed `down` until they were recreated by hand (#95)
+body: The `init-spock` job now recreates missing Spock replication origins for existing subscriptions, at the position the node last recorded as applied in `spock.progress`. `pg_upgrade` does not carry these origins over, so after an in-place major upgrade every subscription on the upgraded node stayed `down` until they were recreated by hand. The job also waits for a pending in-place major upgrade to finish, so it no longer completes before CloudNativePG starts `pg_upgrade` (#95)
 time: 2026-12-15T12:00:00.000000+00:00

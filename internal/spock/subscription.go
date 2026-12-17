@@ -224,7 +224,15 @@ func (s *Subscription) Update(ctx context.Context) error {
 					return fmt.Errorf("advance replication origin %s to %s: %w", originName, appliedLSN, err)
 				}
 			}
-			recreatedOrigin, recreatedAt = originName, appliedLSN
+			// Log where the origin ended up, not the position looked up.
+			err = tx.QueryRow(ctx,
+				`SELECT coalesce(pg_replication_origin_progress($1, false)::text, '0/0')`,
+				originName,
+			).Scan(&recreatedAt)
+			if err != nil {
+				return fmt.Errorf("read back replication origin %s: %w", originName, err)
+			}
+			recreatedOrigin = originName
 		}
 	}
 
@@ -239,9 +247,6 @@ func (s *Subscription) Update(ctx context.Context) error {
 		return fmt.Errorf("commit subscription update %s: %w", s.subName(), err)
 	}
 	if recreatedOrigin != "" {
-		if recreatedAt == "" {
-			recreatedAt = "0/0"
-		}
 		slog.Info("recreated missing replication origin",
 			"sub", s.subName(), "origin", recreatedOrigin, "lsn", recreatedAt)
 	}
