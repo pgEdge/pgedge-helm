@@ -218,11 +218,15 @@ func (s *Subscription) Update(ctx context.Context) error {
 			if _, err := tx.Exec(ctx, `SELECT pg_replication_origin_create($1)`, originName); err != nil {
 				return fmt.Errorf("create replication origin %s for subscription %s: %w", originName, s.subName(), err)
 			}
-			if appliedLSN != "" {
-				_, err := tx.Exec(ctx, `SELECT pg_replication_origin_advance($1, $2::pg_lsn)`, originName, appliedLSN)
-				if err != nil {
-					return fmt.Errorf("advance replication origin %s to %s: %w", originName, appliedLSN, err)
-				}
+			// Always advance, even to 0/0: a new origin can reuse the ID of
+			// one whose creating transaction rolled back, and inherit the
+			// position that transaction set in shared memory.
+			if appliedLSN == "" {
+				appliedLSN = "0/0"
+			}
+			_, err := tx.Exec(ctx, `SELECT pg_replication_origin_advance($1, $2::pg_lsn)`, originName, appliedLSN)
+			if err != nil {
+				return fmt.Errorf("advance replication origin %s to %s: %w", originName, appliedLSN, err)
 			}
 			// Log where the origin ended up, not the position looked up.
 			err = tx.QueryRow(ctx,
