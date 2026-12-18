@@ -4,6 +4,12 @@ package integration
 
 import (
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/x509"
+	"encoding/json"
+	"encoding/pem"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -43,6 +49,22 @@ func TestDistributedInstall(t *testing.T) {
 		for _, cert := range certs {
 			if err := wait.ForCertReady(testKube, cert, timeout); err != nil {
 				t.Errorf("certificate %s not ready: %v", cert, err)
+			}
+		}
+	})
+
+	t.Run("certificates_use_p384", func(t *testing.T) {
+		for _, name := range []string{"client-ca-key-pair", "streaming-replica-client-cert", "pgedge-client-cert", "admin-client-cert", "app-client-cert"} {
+			cert, err := secretCert(name)
+			if err != nil {
+				t.Errorf("%s: %v", name, err)
+				continue
+			}
+			if key, ok := cert.PublicKey.(*ecdsa.PublicKey); !ok || key.Curve != elliptic.P384() {
+				t.Errorf("%s: expected an ECDSA P-384 key, got %T", name, cert.PublicKey)
+			}
+			if cert.SignatureAlgorithm != x509.ECDSAWithSHA384 {
+				t.Errorf("%s: expected an ECDSA-SHA384 signature, got %s", name, cert.SignatureAlgorithm)
 			}
 		}
 	})
@@ -516,4 +538,23 @@ func TestSingleNodeInstall(t *testing.T) {
 			t.Errorf("expected current_user=admin, got: %s", out)
 		}
 	})
+}
+
+// secretCert parses the tls.crt certificate from a TLS secret.
+func secretCert(name string) (*x509.Certificate, error) {
+	out, err := testKube.GetJSON("secret", name)
+	if err != nil {
+		return nil, err
+	}
+	var secret struct {
+		Data map[string][]byte `json:"data"`
+	}
+	if err := json.Unmarshal(out, &secret); err != nil {
+		return nil, err
+	}
+	block, _ := pem.Decode(secret.Data["tls.crt"])
+	if block == nil {
+		return nil, fmt.Errorf("no PEM certificate in tls.crt")
+	}
+	return x509.ParseCertificate(block.Bytes)
 }
