@@ -289,6 +289,7 @@ The hybrid group needs OpenSSL 3.5 or later on the server. Older pgEdge Postgres
 The chart doesn't set `ssl_groups` on:
 
 - PostgreSQL 16 and 17 images. These versions don't have `ssl_groups` and don't start with it set.
+- A node whose data is still on PostgreSQL 16 or 17, as CloudNativePG reports it. During an [in-place major upgrade](usage/postgres_upgrades.md#performing-in-place-upgrades-via-cloudnativepg) to 18 or later, `pg_upgrade` starts the old server with the node's configuration, and it wouldn't start with `ssl_groups`. The next `helm upgrade` after the upgrade finishes adds it, with a reload and no restart. `helm template` can't check this, so it goes by the image tag alone.
 - Images given by digest, images that aren't pgEdge Postgres images, and image catalogs, because the chart can't tell their PostgreSQL version. If such a node runs PostgreSQL 18 or later with OpenSSL 3.5 or later, set `ssl_groups` in its `clusterSpec.postgresql.parameters`.
 
 The chart also doesn't change `ssl_groups` if you set it yourself, in the chart-wide or the node's `clusterSpec`. To leave `ssl_groups` at the PostgreSQL default on every node, set `pgEdge.sslGroups` to an empty string:
