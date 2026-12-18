@@ -66,6 +66,42 @@
   {{- $_ := unset $merged.certificates "serverAltDNSNames" -}}
 {{- end -}}
 
+{{- /* Spock verifies servers against pgedge/certificates/ca.crt. Project it
+       from the client CA secret, which cert-manager updates when it renews
+       the CA. The ca.crt in a client certificate secret is a copy from when
+       that certificate was issued: it isn't updated when the CA renews, and
+       its CA certificate can expire before the client certificate renews.
+       Only ca.crt is projected, never the CA's key. This also applies while
+       verification is off if the chart issues the certificates, so turning
+       verification on or off doesn't restart the pods. */ -}}
+{{- if or $.Values.pgEdge.provisionCerts (include "pgedge.verifyServerCerts" $) -}}
+  {{- $caSecret := $merged.certificates.clientCASecret | default "client-ca-key-pair" -}}
+  {{- $pvt := $merged.projectedVolumeTemplate | default dict -}}
+  {{- $sources := list -}}
+  {{- range $src := ($pvt.sources | default list) -}}
+    {{- $items := list -}}
+    {{- if and (kindIs "map" $src) (hasKey $src "secret") (hasKey $src.secret "items") -}}
+      {{- range $it := $src.secret.items -}}
+        {{- if ne (toString $it.path) "pgedge/certificates/ca.crt" -}}
+          {{- $items = append $items $it -}}
+        {{- end -}}
+      {{- end -}}
+      {{- /* a secret source without items would project every key */ -}}
+      {{- if $items -}}
+        {{- $copy := deepCopy $src -}}
+        {{- $_ := set $copy.secret "items" $items -}}
+        {{- $sources = append $sources $copy -}}
+      {{- end -}}
+    {{- else -}}
+      {{- $sources = append $sources $src -}}
+    {{- end -}}
+  {{- end -}}
+  {{- $ca := dict "key" "ca.crt" "path" "pgedge/certificates/ca.crt" "mode" 384 -}}
+  {{- $sources = append $sources (dict "secret" (dict "name" $caSecret "items" (list $ca))) -}}
+  {{- $_ := set $pvt "sources" $sources -}}
+  {{- $_ := set $merged "projectedVolumeTemplate" $pvt -}}
+{{- end -}}
+
 {{- if gt $i 0 }}
 ---
 {{- end }}

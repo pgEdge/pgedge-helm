@@ -54,19 +54,26 @@ spec:
       readOnly: true
 volumes:
   - name: app-client-cert
-    secret:
-      secretName: app-client-cert
-      items:
-        - key: tls.crt
-          path: tls.crt
-          mode: 0600
-        - key: tls.key
-          path: tls.key
-          mode: 0600
-        - key: ca.crt
-          path: ca.crt
-          mode: 0600
+    projected:
+      sources:
+        - secret:
+            name: app-client-cert
+            items:
+              - key: tls.crt
+                path: tls.crt
+                mode: 0600
+              - key: tls.key
+                path: tls.key
+                mode: 0600
+        - secret:
+            name: client-ca-key-pair
+            items:
+              - key: ca.crt
+                path: ca.crt
+                mode: 0600
 ```
+
+The CA certificate comes from the `client-ca-key-pair` secret, which cert-manager updates when it renews the CA. The `ca.crt` in `app-client-cert` is a copy from when that certificate was issued, and can expire before the certificate is renewed. List only the `ca.crt` key of `client-ca-key-pair`: the secret also holds the CA's private key. Kubernetes updates the mounted files when the secrets change, so your application should read them again when it opens a new connection.
 
 Then, configure your application to use these certificates when connecting to the Postgres database via a DSN using `sslkey` and `sslcert`. Set `sslrootcert` to the CA and `sslmode` to `verify-full` to verify the server's certificate and hostname.
 

@@ -91,7 +91,7 @@ In this example, each node uses an external hostname (e.g., `n1.example.com`) fo
 
     Cluster A also issues a server certificate for each of its `externalNodes`. Copy those along with the client certificates, keeping their `cnpg.io/reload` label: in this example, `pgedge-n2-server-cert`. Cluster B sets `provisionCerts` to false, so it names that secret in the node's `clusterSpec`, as shown above.
 
-    cert-manager in Cluster A renews the server certificates before they expire. Copy them to Cluster B again after each renewal, or use a tool that keeps them in sync. Otherwise replication to the nodes in Cluster B stops when their old certificates expire.
+    cert-manager in Cluster A renews the CA and the server and client certificates before they expire. Copy them, including `client-ca-key-pair`, to Cluster B again after each renewal, or use a tool that keeps them in sync. Otherwise replication to the nodes in Cluster B stops when their old certificates expire.
 
     Upgrading from a chart version that didn't verify server certificates doesn't change replication unless you set `verifyServerCerts`. To turn verification on, set it to true in Cluster A and upgrade it, copy the server certificates to Cluster B, then set it to true in Cluster B, add the `certificates` settings shown above, and upgrade it. Use the same value in both clusters.
 

@@ -3,6 +3,7 @@
 package unit
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -308,5 +309,109 @@ func TestServerCertForExternalNode(t *testing.T) {
 	}
 	if findByKindAndName(objects, "Cluster", "pgedge-n3") != nil {
 		t.Error("external node n3 must not get a Cluster")
+	}
+}
+
+// projectedCA returns, for each secret source of a Cluster's projected volume
+// or of the init-spock job's admin-client-cert volume, the secret name and the
+// item that provides path, and how many secret sources have no items.
+func projectedCA(t *testing.T, sources []interface{}, path string) (from []string, unfiltered int) {
+	t.Helper()
+	for _, s := range sources {
+		secret, ok := s.(map[string]interface{})["secret"].(map[string]interface{})
+		if !ok {
+			continue
+		}
+		items, _ := secret["items"].([]interface{})
+		if len(items) == 0 {
+			unfiltered++
+		}
+		for _, it := range items {
+			m := it.(map[string]interface{})
+			if m["path"] == path {
+				from = append(from, fmt.Sprintf("%v/%v", secret["name"], m["key"]))
+			}
+		}
+	}
+	return from, unfiltered
+}
+
+func clusterSources(t *testing.T, objects []unstructured.Unstructured, name string) []interface{} {
+	t.Helper()
+	c := findByKindAndName(objects, "Cluster", name)
+	if c == nil {
+		t.Fatalf("no Cluster %s", name)
+	}
+	sources, _, _ := unstructured.NestedSlice(c.Object, "spec", "projectedVolumeTemplate", "sources")
+	return sources
+}
+
+func jobSources(t *testing.T, objects []unstructured.Unstructured) []interface{} {
+	t.Helper()
+	job := findByKindAndName(objects, "Job", "pgedge-init-spock")
+	if job == nil {
+		t.Fatal("no init-spock Job")
+	}
+	volumes, _, _ := unstructured.NestedSlice(job.Object, "spec", "template", "spec", "volumes")
+	for _, v := range volumes {
+		m := v.(map[string]interface{})
+		if m["name"] == "admin-client-cert" {
+			sources, _, _ := unstructured.NestedSlice(m, "projected", "sources")
+			return sources
+		}
+	}
+	t.Fatal("no admin-client-cert volume")
+	return nil
+}
+
+// Spock and init-spock trust the CA certificate in the client CA secret,
+// which cert-manager updates when the CA renews. The ca.crt in a client
+// certificate secret is a copy from when it was issued, and goes stale.
+func TestTrustedCAFromCASecret(t *testing.T) {
+	ownSources := `[{"secret":{"name":"pgedge-client-cert","items":[{"key":"tls.crt","path":"pgedge/certificates/tls.crt"},{"key":"tls.key","path":"pgedge/certificates/tls.key"}]}},` +
+		`{"secret":{"name":"my-bundle","items":[{"key":"ca.crt","path":"pgedge/certificates/ca.crt"}]}}]`
+	cases := []struct {
+		name    string
+		values  string
+		args    []string
+		spock   string // where Spock's ca.crt comes from
+		initJob string // where init-spock's ca.crt comes from
+	}{
+		{"default", "distributed-values.yaml", nil, "client-ca-key-pair/ca.crt", "client-ca-key-pair/ca.crt"},
+		{"custom clientCASecret", "distributed-values.yaml", []string{"--set", "pgEdge.clusterSpec.certificates.clientCASecret=my-ca"}, "my-ca/ca.crt", "my-ca/ca.crt"},
+		{"own projected volume", "distributed-values.yaml", []string{"--set-json", "pgEdge.clusterSpec.projectedVolumeTemplate.sources=" + ownSources}, "client-ca-key-pair/ca.crt", "client-ca-key-pair/ca.crt"},
+		// While the chart issues the certificates, turning verification off
+		// keeps the volumes as they are, so the pods don't restart.
+		{"verification off", "distributed-values.yaml", []string{"--set", "pgEdge.verifyServerCerts=false"}, "client-ca-key-pair/ca.crt", "client-ca-key-pair/ca.crt"},
+		// With certificates managed outside the chart and no verification,
+		// nothing checks ca.crt: the volumes stay as they were, and the CA
+		// secret doesn't have to exist.
+		{"own certificates", "distributed-values.yaml", []string{"--set", "pgEdge.provisionCerts=false"}, "pgedge-client-cert/ca.crt", "admin-client-cert/ca.crt"},
+		{"own certificates, verified", "distributed-values.yaml", []string{"--set", "pgEdge.provisionCerts=false", "--set", "pgEdge.verifyServerCerts=true"}, "client-ca-key-pair/ca.crt", "client-ca-key-pair/ca.crt"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			objects := renderTemplate(t, tc.values, tc.args...)
+			for _, node := range []string{"pgedge-n1", "pgedge-n2", "pgedge-n3"} {
+				from, unfiltered := projectedCA(t, clusterSources(t, objects, node), "pgedge/certificates/ca.crt")
+				if len(from) != 1 || from[0] != tc.spock {
+					t.Errorf("%s: ca.crt from %v, want [%s]", node, from, tc.spock)
+				}
+				if unfiltered != 0 {
+					t.Errorf("%s: %d secret sources project every key", node, unfiltered)
+				}
+				tls, _ := projectedCA(t, clusterSources(t, objects, node), "pgedge/certificates/tls.key")
+				if len(tls) != 1 || tls[0] != "pgedge-client-cert/tls.key" {
+					t.Errorf("%s: tls.key from %v, want [pgedge-client-cert/tls.key]", node, tls)
+				}
+			}
+			from, unfiltered := projectedCA(t, jobSources(t, objects), "ca.crt")
+			if len(from) != 1 || from[0] != tc.initJob || unfiltered != 0 {
+				t.Errorf("init-spock: ca.crt from %v (%d unfiltered), want [%s]", from, unfiltered, tc.initJob)
+			}
+			if key, _ := projectedCA(t, jobSources(t, objects), "tls.key"); len(key) != 1 || key[0] != "admin-client-cert/tls.key" {
+				t.Errorf("init-spock: tls.key from %v, want [admin-client-cert/tls.key]", key)
+			}
+		})
 	}
 }

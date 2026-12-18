@@ -57,19 +57,35 @@ spec:
             items:
               - key: nodes
                 path: pgedge.yaml
+        # While the chart issues the certificates or server certificates are
+        # verified, ca.crt comes from the client CA secret, which cert-manager updates when it renews the CA, not from
+        # the copy in admin-client-cert. Only ca.crt is projected, never the
+        # CA's key.
         - name: admin-client-cert
-          secret:
-            secretName: admin-client-cert
-            items:
-              - key: tls.crt
-                path: tls.crt
-                mode: 0600
-              - key: tls.key
-                path: tls.key
-                mode: 0600
-              - key: ca.crt
-                path: ca.crt
-                mode: 0600
+          projected:
+            sources:
+              - secret:
+                  name: admin-client-cert
+                  items:
+                    - key: tls.crt
+                      path: tls.crt
+                      mode: 0600
+                    - key: tls.key
+                      path: tls.key
+                      mode: 0600
+                    {{- if not (or .Values.pgEdge.provisionCerts (include "pgedge.verifyServerCerts" .)) }}
+                    - key: ca.crt
+                      path: ca.crt
+                      mode: 0600
+                    {{- end }}
+              {{- if or .Values.pgEdge.provisionCerts (include "pgedge.verifyServerCerts" .) }}
+              - secret:
+                  name: {{ dig "certificates" "clientCASecret" "client-ca-key-pair" (default dict .Values.pgEdge.clusterSpec) | default "client-ca-key-pair" }}
+                  items:
+                    - key: ca.crt
+                      path: ca.crt
+                      mode: 0600
+              {{- end }}
       {{- with .Values.pgEdge.initSpockJobConfig.podSecurityContext }}
       securityContext:
         {{- toYaml . | nindent 8 }}

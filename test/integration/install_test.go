@@ -414,6 +414,136 @@ func TestDistributedInstall(t *testing.T) {
 			}
 		})
 	}
+
+	// cert-manager renews the CA with the same key but a new certificate, and
+	// doesn't update the ca.crt copies in the client certificate secrets. Once
+	// the old CA certificate expires, a client that trusts such a copy
+	// rejects every server. Spock and init-spock read ca.crt from the CA
+	// secret instead, so after a renewal the pods pick up the new CA
+	// certificate without a restart, and connections keep verifying.
+	t.Run("ca_renewal", func(t *testing.T) {
+		pods := []string{"pgedge-n1-1", "pgedge-n2-1"}
+		uids := map[string]string{}
+		for _, pod := range pods {
+			uids[pod] = podUID(t, pod)
+		}
+		before := secretCertSerial(t, "client-ca-key-pair", "ca.crt")
+
+		patch := fmt.Sprintf(`{"status":{"conditions":[{"type":"Issuing","status":"True","reason":"ManuallyTriggered","message":"ca_renewal test","lastTransitionTime":%q}]}}`,
+			time.Now().UTC().Format(time.RFC3339))
+		if err := testKube.PatchStatus("certificate", "client-ca", patch); err != nil {
+			t.Fatalf("trigger CA renewal: %v", err)
+		}
+		var renewed string
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		defer cancel()
+		if err := wait.Until(ctx, 2*time.Second, func() (bool, error) {
+			renewed = secretCertSerial(t, "client-ca-key-pair", "ca.crt")
+			return renewed != before, nil
+		}); err != nil {
+			t.Fatalf("CA wasn't renewed: %v", err)
+		}
+		t.Logf("CA renewed: %s -> %s; ca.crt copy in pgedge-client-cert: %s", before, renewed, secretCertSerial(t, "pgedge-client-cert", "ca.crt"))
+
+		// The kubelet refreshes projected secrets within about a minute.
+		for _, pod := range pods {
+			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+			var got string
+			err := wait.Until(ctx, 5*time.Second, func() (bool, error) {
+				out, err := testKube.Exec(pod, "postgres", "cat", "/projected/pgedge/certificates/ca.crt")
+				if err != nil {
+					return false, nil
+				}
+				got = pemSerial(t, out)
+				return got == renewed, nil
+			})
+			cancel()
+			if err != nil {
+				t.Fatalf("%s: Spock's ca.crt has serial %s, want the renewed CA %s", pod, got, renewed)
+			}
+			if uid := podUID(t, pod); uid != uids[pod] {
+				t.Errorf("%s restarted after the CA renewal", pod)
+			}
+		}
+
+		// New Spock connections verify with the renewed CA certificate.
+		for _, sub := range []struct{ pod, name string }{{"pgedge-n1-1", "sub_n2_n1"}, {"pgedge-n2-1", "sub_n1_n2"}} {
+			if _, err := testKube.ExecSQL(sub.pod, fmt.Sprintf("SELECT spock.sub_disable('%s'); SELECT spock.sub_enable('%s');", sub.name, sub.name)); err != nil {
+				t.Fatalf("reconnect %s: %v", sub.name, err)
+			}
+		}
+		for j, pod := range pods {
+			id := 200 + j
+			if _, err := testKube.ExecSQL(pod, fmt.Sprintf("INSERT INTO test_repl VALUES (%d, 'ca-renewal');", id)); err != nil {
+				t.Fatalf("failed to insert on %s: %v", pod, err)
+			}
+			other := pods[1-j]
+			ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+			err := wait.Until(ctx, 2*time.Second, func() (bool, error) {
+				out, err := testKube.ExecSQL(other, fmt.Sprintf("SELECT count(*) FROM test_repl WHERE id = %d;", id))
+				return err == nil && strings.TrimSpace(out) == "1", nil
+			})
+			cancel()
+			if err != nil {
+				t.Errorf("row %d written on %s didn't reach %s after the reconnect", id, pod, other)
+			}
+		}
+
+		// init-spock reads the same CA secret.
+		upgradeChart(t, "distributed-minimal-values.yaml")
+		if err := wait.ForJobComplete(testKube, "pgedge-init-spock", timeout); err != nil {
+			logs, _ := testKube.Logs("job/pgedge-init-spock")
+			t.Fatalf("init-spock job failed after the CA renewal: %v\nlogs:\n%s", err, logs)
+		}
+	})
+}
+
+// secretCertSerial returns the serial number of the certificate stored under
+// key in a secret.
+func secretCertSerial(t *testing.T, secret, key string) string {
+	t.Helper()
+	out, err := testKube.GetJSON("secret", secret)
+	if err != nil {
+		t.Fatalf("get secret %s: %v", secret, err)
+	}
+	var s struct {
+		Data map[string][]byte `json:"data"`
+	}
+	if err := json.Unmarshal(out, &s); err != nil {
+		t.Fatalf("parse secret %s: %v", secret, err)
+	}
+	return pemSerial(t, string(s.Data[key]))
+}
+
+// pemSerial returns the serial number of a PEM certificate, in hex.
+func pemSerial(t *testing.T, data string) string {
+	t.Helper()
+	block, _ := pem.Decode([]byte(data))
+	if block == nil {
+		t.Fatalf("no PEM certificate in %q", data)
+	}
+	cert, err := x509.ParseCertificate(block.Bytes)
+	if err != nil {
+		t.Fatalf("parse certificate: %v", err)
+	}
+	return cert.SerialNumber.Text(16)
+}
+
+func podUID(t *testing.T, pod string) string {
+	t.Helper()
+	out, err := testKube.GetJSON("pod", pod)
+	if err != nil {
+		t.Fatalf("get pod %s: %v", pod, err)
+	}
+	var p struct {
+		Metadata struct {
+			UID string `json:"uid"`
+		} `json:"metadata"`
+	}
+	if err := json.Unmarshal(out, &p); err != nil {
+		t.Fatalf("parse pod %s: %v", pod, err)
+	}
+	return p.Metadata.UID
 }
 
 func TestCustomDatabaseInstall(t *testing.T) {

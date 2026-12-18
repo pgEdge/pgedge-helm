@@ -16,7 +16,7 @@ pgEdge:
   # sets `certificates.serverTLSSecret` or `certificates.serverCASecret` in its `clusterSpec`, and there are no
   # `externalNodes`. Otherwise they use `sslmode=require`, which encrypts but doesn't check the server certificate.
   # Set to true to verify in those setups too, once every node serves a certificate signed by the CA in the client
-  # certificates' `ca.crt`, or to false to turn verification off. The init-spock job moves existing subscriptions to
+  # CA secret's `ca.crt`, or to false to turn verification off. The init-spock job moves existing subscriptions to
   # the matching settings when this changes.
   verifyServerCerts: ""
   # -- Configuration for each node in the pgEdge cluster. Each node will be deployed as a separate CloudNativePG Cluster.
@@ -123,6 +123,8 @@ pgEdge:
               - key: tls.key
                 path: pgedge/certificates/tls.key
                 mode: 0600
+              # While provisionCerts is true or server certificates are verified, the chart takes
+              # ca.crt from the client CA secret instead, which cert-manager updates when it renews the CA.
               - key: ca.crt
                 path: pgedge/certificates/ca.crt
                 mode: 0600

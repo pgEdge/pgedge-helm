@@ -9,11 +9,13 @@ This chart leverages `cert-manager` to create a self-signed CA and issue client 
 
 When server certificates are verified (see [When server certificates are verified](#when-server-certificates-are-verified)), the same CA also issues a server certificate for each node, stored in the `<appName>-<node>-server-cert` secret (for example, `pgedge-n1-server-cert`). It covers the node's `hostname`, its `internalHostname`, the CloudNativePG `-rw`, `-r` and `-ro` service names, and any names in `certificates.serverAltDNSNames`.
 
-Spock replication and the init-spock job then verify each node's server certificate and hostname (`sslmode=verify-full`) against the CA, and require TLS 1.3. For this reason, `ssl_max_protocol_version` can't be set below `TLSv1.3` while verification is on.
+Spock replication and the init-spock job then verify each node's server certificate and hostname (`sslmode=verify-full`) against the CA, and require TLS 1.3. They read the CA certificate from the `ca.crt` key of the client CA secret (`certificates.clientCASecret`, `client-ca-key-pair` by default), which cert-manager updates when it renews the CA. For this reason, `ssl_max_protocol_version` can't be set below `TLSv1.3` while verification is on.
 
 ## Keys and renewal
 
 On new installs, the CA has an ECDSA P-384 key and signs with SHA-384. The client certificates also have ECDSA P-384 keys. cert-manager renews each certificate before it expires; by default, certificates last 90 days and are renewed 30 days before they expire. Client certificates get a new key each time they're renewed. The CA keeps its key, because a new CA key would stop the certificates it already signed from verifying until each one is reissued.
+
+The `ca.crt` in each client and server certificate secret is a copy of the CA certificate from when that certificate was issued. cert-manager doesn't update it when the CA renews, so it can expire before the certificate itself is renewed. Trust the `ca.crt` of the client CA secret instead, as Spock and the init-spock job do. Mount only its `ca.crt` key, as shown in [Connecting with client certificate authentication](usage/connecting.md#connecting-with-client-certificate-authentication): the secret also holds the CA's private key.
 
 ### Upgrading from an earlier chart version
 
@@ -63,11 +65,11 @@ Using a self-signed certificate makes it easier to get started with pgEdge, but 
 These can then be plugged into your clusterSpec accordingly. With `provisionCerts` set to false, server certificates aren't verified unless you set `pgEdge.verifyServerCerts` to true. To verify them, also provide a server certificate for each node:
 
 - Store it in a `kubernetes.io/tls` secret, and set `certificates.serverTLSSecret` and `certificates.serverCASecret` in the node's `clusterSpec`. The chart doesn't set these for you when `provisionCerts` is false.
-- Sign it with the CA in the `ca.crt` of the `pgedge-client-cert` and `admin-client-cert` secrets, since Spock and the init-spock job verify servers against that CA.
+- Sign it with the CA in the `ca.crt` of the client CA secret (`certificates.clientCASecret`), since Spock and the init-spock job verify servers against that CA.
 - Include the node's `hostname` and `internalHostname` in its DNS names, or IP addresses if those are IPs.
 - Add the `cnpg.io/reload` label to the secret, so that CloudNativePG loads the new certificate when you renew it. Without the label, Postgres keeps serving the old certificate until you run `kubectl cnpg reload`, and replication stops when that certificate expires. The chart adds this label to the certificates it issues.
 
-The same applies when `provisionCerts` is true but you set `certificates.serverTLSSecret` yourself, for example to serve applications a certificate from a public or company CA. Server certificates aren't verified then, unless you set `verifyServerCerts` to true. If you do, every server certificate must be signed by the CA in the client secrets' `ca.crt`.
+The same applies when `provisionCerts` is true but you set `certificates.serverTLSSecret` yourself, for example to serve applications a certificate from a public or company CA. Server certificates aren't verified then, unless you set `verifyServerCerts` to true. If you do, every server certificate must be signed by the CA in the client CA secret's `ca.crt`.
 
 ```yaml
 pgEdge:
@@ -105,7 +107,7 @@ pgEdge:
 
 Otherwise they connect with `sslmode=require`, as earlier chart versions did: the connection is encrypted, but the server certificate isn't checked. This keeps upgrades working for setups where the chart doesn't control the server certificates. The chart then doesn't issue server certificates or set `serverTLSSecret`, and `ssl_max_protocol_version` can be set below `TLSv1.3`.
 
-Set it to true to verify in those setups too, once every node serves a certificate signed by the CA in the client secrets' `ca.crt`. See [Using your own CA](#using-your-own-ca) and [Multi-cluster Deployments](multicluster.md). Set it to false to turn verification off.
+Set it to true to verify in those setups too, once every node serves a certificate signed by the CA in the client CA secret's `ca.crt`. See [Using your own CA](#using-your-own-ca) and [Multi-cluster Deployments](multicluster.md). Set it to false to turn verification off.
 
 ```yaml
 pgEdge:
