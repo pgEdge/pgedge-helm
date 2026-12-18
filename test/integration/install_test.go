@@ -10,6 +10,9 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"fmt"
+	"path"
+	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -88,6 +91,37 @@ func TestDistributedInstall(t *testing.T) {
 		}
 		if !strings.Contains(out, "app") {
 			t.Errorf("expected current_user=app, got: %s", out)
+		}
+	})
+
+	// The chart sets ssl_groups on PostgreSQL 18+ nodes, so a client that
+	// offers only the hybrid post-quantum group can still connect, as long as
+	// the image's OpenSSL knows the group (3.5 or later). Older 18.x images
+	// skip the optional group and use X25519, as the docs describe.
+	t.Run("server_offers_pq_key_exchange", func(t *testing.T) {
+		// Same rule as templates/cluster.yaml: a pgedge-postgres or
+		// pgedge-postgres-internal image tagged 18 or later, not by digest.
+		if postgresImg != "" {
+			repo, tag, _ := strings.Cut(path.Base(postgresImg), ":")
+			major, _ := strconv.Atoi(regexp.MustCompile(`^[0-9]+`).FindString(tag))
+			if (repo != "pgedge-postgres" && repo != "pgedge-postgres-internal") || strings.Contains(tag, "@") || major < 18 {
+				t.Skipf("the chart only sets ssl_groups on pgEdge Postgres 18+ images, POSTGRES_IMAGE is %s", postgresImg)
+			}
+		}
+		version, err := testKube.Exec("pgedge-n2-1", "postgres", "openssl", "version")
+		if err != nil {
+			t.Fatalf("openssl version: %v", err)
+		}
+		if !opensslAtLeast(version, 3, 5) {
+			t.Skipf("the image's OpenSSL doesn't support X25519MLKEM768: %s", strings.TrimSpace(version))
+		}
+		out, err := testKube.Exec("pgedge-n1-1", "postgres", "openssl", "s_client",
+			"-starttls", "postgres", "-connect", "pgedge-n2-rw:5432", "-groups", "X25519MLKEM768")
+		if err != nil {
+			t.Fatalf("TLS handshake offering only X25519MLKEM768 failed: %v", err)
+		}
+		if !strings.Contains(out, "Negotiated TLS1.3 group: X25519MLKEM768") {
+			t.Errorf("expected X25519MLKEM768 key exchange, got: %s", out)
 		}
 	})
 
@@ -822,4 +856,16 @@ func secretCert(name string) (*x509.Certificate, error) {
 		return nil, fmt.Errorf("no PEM certificate in tls.crt")
 	}
 	return x509.ParseCertificate(block.Bytes)
+}
+
+// opensslAtLeast reports whether the output of "openssl version", such as
+// "OpenSSL 3.5.1 1 Jul 2025", is at least major.minor.
+func opensslAtLeast(version string, major, minor int) bool {
+	m := regexp.MustCompile(`OpenSSL (\d+)\.(\d+)`).FindStringSubmatch(version)
+	if m == nil {
+		return false
+	}
+	gotMajor, _ := strconv.Atoi(m[1])
+	gotMinor, _ := strconv.Atoi(m[2])
+	return gotMajor > major || (gotMajor == major && gotMinor >= minor)
 }

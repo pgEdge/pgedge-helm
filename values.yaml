@@ -19,6 +19,12 @@ pgEdge:
   # CA secret's `ca.crt`, or to false to turn verification off. The init-spock job moves existing subscriptions to
   # the matching settings when this changes.
   verifyServerCerts: ""
+  # -- TLS key exchange groups that PostgreSQL offers, set as `ssl_groups` on nodes running a pgEdge Postgres image
+  # tagged 18 or later, once the node's data is on 18 or later. The default offers hybrid post-quantum key exchange
+  # (X25519MLKEM768) with classical fallbacks. The `?` makes the hybrid group optional, so images with OpenSSL older
+  # than 3.5 still start and use X25519. Set to "" to leave `ssl_groups` at the PostgreSQL default. A node that sets
+  # `ssl_groups` in its parameters keeps its value.
+  sslGroups: "?X25519MLKEM768:X25519:prime256v1"
   # -- Configuration for each node in the pgEdge cluster. Each node will be deployed as a separate CloudNativePG Cluster.
   nodes: []
   # -- Configuration for nodes that are part of the pgEdge cluster, but managed externally to this Helm chart.
