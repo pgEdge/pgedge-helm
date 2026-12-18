@@ -1,0 +1,4 @@
+kind: Changed
+body: >-
+  The docs, walkthrough, and tests now use CloudNativePG 1.31.0. Documented that CloudNativePG 1.31 no longer lets every role connect to the application database of a new node, so roles you add that are not superusers and do not own the database need `GRANT CONNECT` (#103)
+time: 2026-12-16T12:00:00.000000+00:00

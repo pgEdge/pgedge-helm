@@ -53,7 +53,7 @@ For Postgres major version upgrades, this chart supports two strategies:
     helm upgrade cnpg pgedge/cloudnative-pg --namespace cnpg-system
     ```
 
-    Upgrading the operator can trigger a rolling restart of the Postgres pods on your existing nodes. See the CloudNativePG [upgrade documentation](https://cloudnative-pg.io/docs/1.30/installation_upgrade/#upgrades) for details.
+    Upgrading the operator can trigger a rolling restart of the Postgres pods on your existing nodes. See the CloudNativePG [upgrade documentation](https://cloudnative-pg.io/docs/1.31/installation_upgrade/#upgrades) for details.
 
 Both approaches require stopping all writes from your applications to existing nodes in order to ensure data remains aligned during the upgrade process.
 
@@ -116,7 +116,7 @@ Using this approach, you can gradually upgrade to Postgres 19 by removing existi
 
 ### Performing in-place upgrades via CloudNativePG
 
-CloudNativePG supports in-place major version upgrades using its [Offline In-Place Major Upgrades](https://cloudnative-pg.io/docs/1.30/postgres_upgrades/#offline-in-place-major-upgrades) approach.
+CloudNativePG supports in-place major version upgrades using its [Offline In-Place Major Upgrades](https://cloudnative-pg.io/docs/1.31/postgres_upgrades/#offline-in-place-major-upgrades) approach.
 
 !!! warning
 
@@ -222,4 +222,4 @@ If `pg_upgrade` fails, the cluster stays in the `Upgrading Postgres major versio
 
 Once the node is running again, make sure every subscription on every node is `replicating`, checking for missing origins as in step 3 where needed, and that the slot check in step 1 passes on the node, before you try again.
 
-For detailed instructions and troubleshooting for in-place upgrades, refer to the [CloudNativePG documentation](https://cloudnative-pg.io/docs/1.30/postgres_upgrades/#offline-in-place-major-upgrades).
+For detailed instructions and troubleshooting for in-place upgrades, refer to the [CloudNativePG documentation](https://cloudnative-pg.io/docs/1.31/postgres_upgrades/#offline-in-place-major-upgrades).
