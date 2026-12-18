@@ -6,7 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -26,6 +28,11 @@ type Subscription struct {
 	conn       *pgxpool.Pool // dst node's connection
 	status     resource.Status
 	extraDeps  []resource.Identifier
+
+	// Set by Refresh for an existing subscription; Update uses them to fix
+	// only what is wrong.
+	enabled      bool
+	originExists bool
 }
 
 func NewSubscription(src, dst config.Node, dbName, pgedgeUser, slotName string, sync bool, conn *pgxpool.Pool, extraDeps ...resource.Identifier) *Subscription {
@@ -63,36 +70,55 @@ func (s *Subscription) Dependencies() []resource.Identifier {
 }
 
 func (s *Subscription) Refresh(ctx context.Context) error {
-	var subExists bool
-	err := s.conn.QueryRow(ctx,
-		"SELECT EXISTS(SELECT 1 FROM spock.subscription WHERE sub_name = $1)",
+	// Spock names the subscriber's replication origin after the subscription's
+	// slot (spock.subscription.sub_slot_name), and the apply worker fails
+	// without it.
+	var isEnabled, originExists bool
+	err := s.conn.QueryRow(ctx, `
+		SELECT s.sub_enabled,
+		       EXISTS (SELECT 1 FROM pg_replication_origin o WHERE o.roname = s.sub_slot_name)
+		  FROM spock.subscription s
+		 WHERE s.sub_name = $1`,
 		s.subName(),
-	).Scan(&subExists)
+	).Scan(&isEnabled, &originExists)
+	if errors.Is(err, pgx.ErrNoRows) {
+		s.status = resource.Status{Exists: false}
+		return nil
+	}
 	if err != nil {
 		return fmt.Errorf("inspect subscription %s: %w", s.subName(), err)
 	}
 
-	if !subExists {
-		s.status = resource.Status{Exists: false}
-		return nil
+	s.enabled = isEnabled
+	s.originExists = originExists
+	s.status = subscriptionStatus(isEnabled, originExists)
+	if !originExists {
+		slog.Warn("subscription is missing its replication origin",
+			"sub", s.subName(), "reason", s.status.Reason)
 	}
-
-	// A disabled subscription that should be enabled triggers an update.
-	var isEnabled bool
-	err = s.conn.QueryRow(ctx,
-		"SELECT sub_enabled FROM spock.subscription WHERE sub_name = $1",
-		s.subName(),
-	).Scan(&isEnabled)
-	if err != nil {
-		return fmt.Errorf("check subscription enabled %s: %w", s.subName(), err)
-	}
-	if !isEnabled {
-		s.status = resource.Status{Exists: true, NeedsUpdate: true, Reason: "subscription is disabled"}
-		return nil
-	}
-
-	s.status = resource.Status{Exists: true}
 	return nil
+}
+
+// subscriptionStatus returns the status of an existing subscription. A
+// disabled subscription, or one whose replication origin is missing, needs an
+// update.
+//
+// pg_upgrade does not carry Spock's replication origins over, so after an
+// in-place major upgrade every subscription on the upgraded node is missing
+// its origin, and its apply worker fails with "replication origin ... does
+// not exist" until the origin is recreated.
+func subscriptionStatus(enabled, originExists bool) resource.Status {
+	var reasons []string
+	if !enabled {
+		reasons = append(reasons, "subscription is disabled")
+	}
+	if !originExists {
+		reasons = append(reasons, "replication origin missing")
+	}
+	if len(reasons) == 0 {
+		return resource.Status{Exists: true}
+	}
+	return resource.Status{Exists: true, NeedsUpdate: true, Reason: strings.Join(reasons, "; ")}
 }
 
 func (s *Subscription) Status() resource.Status { return s.status }
@@ -180,16 +206,86 @@ func (s *Subscription) Update(ctx context.Context) error {
 		return fmt.Errorf("repair mode for subscription update %s: %w", s.subName(), err)
 	}
 
-	_, err = tx.Exec(ctx, `SELECT spock.sub_enable($1)`, s.subName())
-	if err != nil {
-		return fmt.Errorf("enable subscription %s: %w", s.subName(), err)
+	var recreatedOrigin, recreatedAt string
+	if !s.originExists {
+		originName, appliedLSN, err := missingOrigin(ctx, tx, s.subName())
+		switch {
+		case errors.Is(err, pgx.ErrNoRows):
+			// Recreated since Refresh; nothing to do.
+		case err != nil:
+			return fmt.Errorf("look up replication origin for subscription %s: %w", s.subName(), err)
+		default:
+			if _, err := tx.Exec(ctx, `SELECT pg_replication_origin_create($1)`, originName); err != nil {
+				return fmt.Errorf("create replication origin %s for subscription %s: %w", originName, s.subName(), err)
+			}
+			// Always advance, even to 0/0: a new origin can reuse the ID of
+			// one whose creating transaction rolled back, and inherit the
+			// position that transaction set in shared memory.
+			if appliedLSN == "" {
+				appliedLSN = "0/0"
+			}
+			_, err := tx.Exec(ctx, `SELECT pg_replication_origin_advance($1, $2::pg_lsn)`, originName, appliedLSN)
+			if err != nil {
+				return fmt.Errorf("advance replication origin %s to %s: %w", originName, appliedLSN, err)
+			}
+			// Log where the origin ended up, not the position looked up.
+			err = tx.QueryRow(ctx,
+				`SELECT coalesce(pg_replication_origin_progress($1, false)::text, '0/0')`,
+				originName,
+			).Scan(&recreatedAt)
+			if err != nil {
+				return fmt.Errorf("read back replication origin %s: %w", originName, err)
+			}
+			recreatedOrigin = originName
+		}
+	}
+
+	if !s.enabled {
+		_, err = tx.Exec(ctx, `SELECT spock.sub_enable($1)`, s.subName())
+		if err != nil {
+			return fmt.Errorf("enable subscription %s: %w", s.subName(), err)
+		}
 	}
 
 	if err := tx.Commit(ctx); err != nil {
 		return fmt.Errorf("commit subscription update %s: %w", s.subName(), err)
 	}
-	slog.Info("enabled subscription", "sub", s.subName())
+	if recreatedOrigin != "" {
+		slog.Info("recreated missing replication origin",
+			"sub", s.subName(), "origin", recreatedOrigin, "lsn", recreatedAt)
+	}
+	if !s.enabled {
+		slog.Info("enabled subscription", "sub", s.subName())
+	}
 	return nil
+}
+
+// missingOrigin returns a subscription's missing origin name and the LSN to
+// recreate it at, or pgx.ErrNoRows if the origin exists. At 0/0 the provider
+// would resend changes applied but not yet confirmed, so the position comes
+// from spock.progress, which pg_upgrade keeps and which never runs ahead of
+// the origin. Spock 6 has no remote_lsn column, hence to_jsonb (empty → 0/0).
+// Spock never deletes progress rows, and node ids are name hashes, so a node
+// removed and re-added under the same name leaves its old position behind.
+// The position is used only if it was applied after the subscription was
+// created; otherwise restoring it could skip the new node's changes.
+func missingOrigin(ctx context.Context, tx pgx.Tx, subName string) (originName, appliedLSN string, err error) {
+	err = tx.QueryRow(ctx, `
+		SELECT s.sub_slot_name::text,
+		       coalesce((
+		         SELECT (to_jsonb(p) ->> 'remote_lsn')
+		           FROM spock.progress p
+		          WHERE p.node_id = s.sub_target
+		            AND p.remote_node_id = s.sub_origin
+		            AND (to_jsonb(p) ->> 'remote_lsn')::pg_lsn > '0/0'::pg_lsn
+		            AND p.remote_commit_ts >= s.sub_created_at
+		       ), '')
+		  FROM spock.subscription s
+		 WHERE s.sub_name = $1
+		   AND NOT EXISTS (SELECT 1 FROM pg_replication_origin o WHERE o.roname = s.sub_slot_name)`,
+		subName,
+	).Scan(&originName, &appliedLSN)
+	return originName, appliedLSN, err
 }
 
 func (s *Subscription) Delete(ctx context.Context) error {

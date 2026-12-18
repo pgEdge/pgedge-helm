@@ -31,6 +31,42 @@ func newCluster(name, namespace, phase string) *unstructured.Unstructured {
 	}
 }
 
+// withImages sets spec.imageName and status.pgDataImageInfo.image.
+func withImages(c *unstructured.Unstructured, specImage, dataImage string) *unstructured.Unstructured {
+	c.Object["spec"] = map[string]interface{}{"imageName": specImage}
+	status := c.Object["status"].(map[string]interface{})
+	status["image"] = specImage
+	status["pgDataImageInfo"] = map[string]interface{}{"image": dataImage}
+	return c
+}
+
+func TestClusterReady(t *testing.T) {
+	const (
+		pg18 = "ghcr.io/pgedge/pgedge-postgres:18-spock5-standard"
+		pg19 = "ghcr.io/pgedge/pgedge-postgres:19-spock5-standard"
+	)
+	tests := []struct {
+		name    string
+		cluster *unstructured.Unstructured
+		want    bool
+	}{
+		{"healthy, no image info", newCluster("n1", "default", healthyPhase), true},
+		{"not healthy", newCluster("n1", "default", "Setting up primary"), false},
+		{"healthy, data on spec image", withImages(newCluster("n1", "default", healthyPhase), pg19, pg19), true},
+		// CloudNativePG reports this briefly before an in-place major upgrade.
+		{"healthy, major upgrade not started", withImages(newCluster("n1", "default", healthyPhase), pg19, pg18), false},
+		{"healthy, image catalog", withImages(newCluster("n1", "default", healthyPhase), "", pg18), true},
+		{"healthy, no pgDataImageInfo image", withImages(newCluster("n1", "default", healthyPhase), pg19, ""), true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := clusterReady(*tt.cluster); got != tt.want {
+				t.Errorf("clusterReady() = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
 func TestGetClusters(t *testing.T) {
 	scheme := runtime.NewScheme()
 	client := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(scheme,
@@ -97,5 +133,22 @@ func TestWaitForAllTimeout(t *testing.T) {
 	err := waitForAll(ctx, client, "default", "pgedge")
 	if err == nil {
 		t.Error("expected timeout error for unhealthy cluster")
+	}
+}
+
+func TestWaitForAllPendingMajorUpgrade(t *testing.T) {
+	scheme := runtime.NewScheme()
+	client := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(scheme,
+		map[schema.GroupVersionResource]string{cnpgGVR: "ClusterList"},
+		withImages(newCluster("pgedge-n1", "default", healthyPhase),
+			"ghcr.io/pgedge/pgedge-postgres:19-spock5-standard",
+			"ghcr.io/pgedge/pgedge-postgres:18-spock5-standard"),
+	)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+
+	if err := waitForAll(ctx, client, "default", "pgedge"); err == nil {
+		t.Error("expected waitForAll to wait for the pending major upgrade")
 	}
 }
