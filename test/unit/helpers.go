@@ -45,12 +45,14 @@ func chartVersion(t *testing.T) string {
 }
 
 // renderTemplate runs helm template with the given values file and returns parsed objects.
-func renderTemplate(t *testing.T, valuesFile string) []unstructured.Unstructured {
+// renderTemplate renders the chart with a values file and any extra helm
+// arguments, such as "--set", "key=value".
+func renderTemplate(t *testing.T, valuesFile string, args ...string) []unstructured.Unstructured {
 	t.Helper()
 	chart := chartPath(t)
 	values := testdataPath(t, valuesFile)
 
-	cmd := exec.Command("helm", "template", "pgedge", chart, "-f", values)
+	cmd := exec.Command("helm", append([]string{"template", "pgedge", chart, "-f", values}, args...)...)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		t.Fatalf("helm template failed: %v\n%s", err, string(out))
@@ -60,12 +62,12 @@ func renderTemplate(t *testing.T, valuesFile string) []unstructured.Unstructured
 }
 
 // renderTemplateExpectError runs helm template expecting failure, returns stderr.
-func renderTemplateExpectError(t *testing.T, valuesFile string) string {
+func renderTemplateExpectError(t *testing.T, valuesFile string, args ...string) string {
 	t.Helper()
 	chart := chartPath(t)
 	values := testdataPath(t, valuesFile)
 
-	cmd := exec.Command("helm", "template", "pgedge", chart, "-f", values)
+	cmd := exec.Command("helm", append([]string{"template", "pgedge", chart, "-f", values}, args...)...)
 	out, err := cmd.CombinedOutput()
 	if err == nil {
 		t.Fatalf("expected helm template to fail, but it succeeded:\n%s", string(out))

@@ -109,6 +109,8 @@ func TestMultiClusterInstall(t *testing.T) {
 			"pgedge-client-cert",
 			"admin-client-cert",
 			"app-client-cert",
+			"pgedge-n1-server-cert",
+			"pgedge-n2-server-cert",
 		}
 		for _, cert := range certs {
 			if err := wait.ForCertReady(kubeA, cert, timeout); err != nil {
@@ -129,6 +131,7 @@ func TestMultiClusterInstall(t *testing.T) {
 			"pgedge-client-cert",
 			"admin-client-cert",
 			"app-client-cert",
+			"pgedge-n2-server-cert",
 		}
 		for _, s := range secrets {
 			copySecret(t, kubeA, kubeB, s, nsClusterB)

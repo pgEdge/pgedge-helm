@@ -38,6 +38,8 @@ func run(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	pg.VerifyServerCerts = cfg.VerifyServerCerts
+	spock.VerifyServerCerts = cfg.VerifyServerCerts
 
 	// Apply timeout if configured. Use 30s less than the Kubernetes
 	// activeDeadlineSeconds so the process can log errors gracefully
@@ -55,7 +57,7 @@ func run(ctx context.Context) error {
 		}
 	}
 
-	slog.Info("configuring spock", "nodes", len(cfg.Nodes))
+	slog.Info("configuring spock", "nodes", len(cfg.Nodes), "verify_server_certs", cfg.VerifyServerCerts)
 	for _, node := range cfg.Nodes {
 		slog.Info("node", "name", node.Name, "hostname", node.Hostname,
 			"bootstrap_mode", node.Bootstrap.Mode)

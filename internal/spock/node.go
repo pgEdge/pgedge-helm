@@ -17,7 +17,28 @@ import (
 // pgCodeDuplicateObject is the PostgreSQL error code for "duplicate object".
 const pgCodeDuplicateObject = "42710"
 
-const sslSettings = "sslcert=/projected/pgedge/certificates/tls.crt sslkey=/projected/pgedge/certificates/tls.key sslmode=require"
+// VerifyServerCerts selects the connection settings nodeDSN uses. The job
+// sets it from the chart's pgEdge.verifyServerCerts value.
+var VerifyServerCerts = true
+
+const clientCert = "sslcert=/projected/pgedge/certificates/tls.crt sslkey=/projected/pgedge/certificates/tls.key"
+
+// verifyFullSSL makes Spock verify the server certificate and hostname
+// against the chart's CA and require TLS 1.3.
+const verifyFullSSL = clientCert + " sslrootcert=/projected/pgedge/certificates/ca.crt sslmode=verify-full ssl_min_protocol_version=TLSv1.3"
+
+// requireSSL is the connection setting used before the chart verified server
+// certificates: encrypted, but the server certificate isn't checked.
+const requireSSL = clientCert + " sslmode=require"
+
+// nodeDSN returns the connection string Spock uses to connect to a node.
+func nodeDSN(hostname, dbName, user string) string {
+	ssl := verifyFullSSL
+	if !VerifyServerCerts {
+		ssl = requireSSL
+	}
+	return fmt.Sprintf("host=%s dbname=%s user=%s %s port=5432", hostname, dbName, user, ssl)
+}
 
 // SpockNode manages a Spock node on a PostgreSQL instance.
 type SpockNode struct {
@@ -67,8 +88,7 @@ func (n *SpockNode) Create(ctx context.Context) error {
 	}
 	defer tx.Rollback(ctx)
 
-	dsn := fmt.Sprintf("host=%s dbname=%s user=%s %s port=5432",
-		n.node.Hostname, n.dbName, n.pgedgeUser, sslSettings)
+	dsn := nodeDSN(n.node.Hostname, n.dbName, n.pgedgeUser)
 
 	_, err = tx.Exec(ctx, "SELECT spock.repair_mode('True')")
 	if err != nil {

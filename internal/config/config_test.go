@@ -169,3 +169,19 @@ func writeTemp(t *testing.T, content string) string {
 	}
 	return path
 }
+
+func TestLoadConfigVerifyServerCerts(t *testing.T) {
+	path := writeTemp(t, "- name: n1\n  hostname: pgedge-n1-rw\n")
+	t.Setenv("APP_NAME", "pgedge")
+	t.Setenv("DB_NAME", "app")
+	for env, want := range map[string]bool{"": true, "true": true, "false": false} {
+		t.Setenv("VERIFY_SERVER_CERTS", env)
+		cfg, err := Load(path)
+		if err != nil {
+			t.Fatalf("Load: %v", err)
+		}
+		if cfg.VerifyServerCerts != want {
+			t.Errorf("VERIFY_SERVER_CERTS=%q: got %v, want %v", env, cfg.VerifyServerCerts, want)
+		}
+	}
+}

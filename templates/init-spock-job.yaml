@@ -33,6 +33,10 @@ spec:
           - name: RESET_SPOCK
             value: "true"
           {{- end }}
+          {{- if not (include "pgedge.verifyServerCerts" .) }}
+          - name: VERIFY_SERVER_CERTS
+            value: "false"
+          {{- end }}
           - name: INIT_SPOCK_TIMEOUT
             value: {{ .Values.pgEdge.initSpockJobConfig.timeout | default 7200 | quote }}
         volumeMounts:

@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"hash/crc32"
 	"log/slog"
 	"strings"
 
@@ -33,6 +34,8 @@ type Subscription struct {
 	// only what is wrong.
 	enabled      bool
 	originExists bool
+	originIf     string // name of the provider interface the subscription uses
+	originDSN    string
 }
 
 func NewSubscription(src, dst config.Node, dbName, pgedgeUser, slotName string, sync bool, conn *pgxpool.Pool, extraDeps ...resource.Identifier) *Subscription {
@@ -76,11 +79,13 @@ func (s *Subscription) Refresh(ctx context.Context) error {
 	var isEnabled, originExists bool
 	err := s.conn.QueryRow(ctx, `
 		SELECT s.sub_enabled,
-		       EXISTS (SELECT 1 FROM pg_replication_origin o WHERE o.roname = s.sub_slot_name)
+		       EXISTS (SELECT 1 FROM pg_replication_origin o WHERE o.roname = s.sub_slot_name),
+		       i.if_name, i.if_dsn
 		  FROM spock.subscription s
+		  JOIN spock.node_interface i ON i.if_id = s.sub_origin_if
 		 WHERE s.sub_name = $1`,
 		s.subName(),
-	).Scan(&isEnabled, &originExists)
+	).Scan(&isEnabled, &originExists, &s.originIf, &s.originDSN)
 	if errors.Is(err, pgx.ErrNoRows) {
 		s.status = resource.Status{Exists: false}
 		return nil
@@ -91,7 +96,7 @@ func (s *Subscription) Refresh(ctx context.Context) error {
 
 	s.enabled = isEnabled
 	s.originExists = originExists
-	s.status = subscriptionStatus(isEnabled, originExists)
+	s.status = subscriptionStatus(isEnabled, originExists, s.originDSN != s.dsn())
 	if !originExists {
 		slog.Warn("subscription is missing its replication origin",
 			"sub", s.subName(), "reason", s.status.Reason)
@@ -100,14 +105,14 @@ func (s *Subscription) Refresh(ctx context.Context) error {
 }
 
 // subscriptionStatus returns the status of an existing subscription. A
-// disabled subscription, or one whose replication origin is missing, needs an
-// update.
+// disabled subscription, one whose replication origin is missing, or one
+// whose provider connection string is out of date needs an update.
 //
 // pg_upgrade does not carry Spock's replication origins over, so after an
 // in-place major upgrade every subscription on the upgraded node is missing
 // its origin, and its apply worker fails with "replication origin ... does
 // not exist" until the origin is recreated.
-func subscriptionStatus(enabled, originExists bool) resource.Status {
+func subscriptionStatus(enabled, originExists, dsnChanged bool) resource.Status {
 	var reasons []string
 	if !enabled {
 		reasons = append(reasons, "subscription is disabled")
@@ -115,10 +120,19 @@ func subscriptionStatus(enabled, originExists bool) resource.Status {
 	if !originExists {
 		reasons = append(reasons, "replication origin missing")
 	}
+	if dsnChanged {
+		// For example, a subscription created before the chart verified
+		// server certificates, or after the provider's hostname changed.
+		reasons = append(reasons, "provider connection string changed")
+	}
 	if len(reasons) == 0 {
 		return resource.Status{Exists: true}
 	}
 	return resource.Status{Exists: true, NeedsUpdate: true, Reason: strings.Join(reasons, "; ")}
+}
+
+func (s *Subscription) dsn() string {
+	return nodeDSN(s.src.Hostname, s.dbName, s.pgedgeUser)
 }
 
 func (s *Subscription) Status() resource.Status { return s.status }
@@ -130,8 +144,7 @@ func (s *Subscription) Create(ctx context.Context) error {
 	}
 	defer tx.Rollback(ctx)
 
-	dsn := fmt.Sprintf("host=%s dbname=%s user=%s %s port=5432",
-		s.src.Hostname, s.dbName, s.pgedgeUser, sslSettings)
+	dsn := s.dsn()
 
 	_, err = tx.Exec(ctx, `SELECT spock.repair_mode('True')`)
 	if err != nil {
@@ -240,6 +253,13 @@ func (s *Subscription) Update(ctx context.Context) error {
 		}
 	}
 
+	var newIf string
+	if s.originDSN != s.dsn() {
+		if newIf, err = s.switchInterface(ctx, tx); err != nil {
+			return err
+		}
+	}
+
 	if !s.enabled {
 		_, err = tx.Exec(ctx, `SELECT spock.sub_enable($1)`, s.subName())
 		if err != nil {
@@ -257,7 +277,38 @@ func (s *Subscription) Update(ctx context.Context) error {
 	if !s.enabled {
 		slog.Info("enabled subscription", "sub", s.subName())
 	}
+	if newIf != "" {
+		slog.Info("updated subscription connection string", "sub", s.subName(), "interface", newIf)
+	}
 	return nil
+}
+
+// switchInterface points the subscription at a new provider interface with
+// the current connection string, then drops the old interface. Spock can't
+// change an interface's connection string in place.
+func (s *Subscription) switchInterface(ctx context.Context, tx pgx.Tx) (string, error) {
+	dsn := s.dsn()
+	ifName := fmt.Sprintf("if_%08x", crc32.ChecksumIEEE([]byte(dsn)))
+
+	_, err := tx.Exec(ctx, `
+		SELECT spock.node_add_interface($1, $2, $3)
+		WHERE NOT EXISTS (
+			SELECT 1 FROM spock.node_interface i
+			JOIN spock.node n ON n.node_id = i.if_nodeid
+			WHERE n.node_name = $1 AND i.if_name = $2
+		)`, s.src.Name, ifName, dsn)
+	if err != nil {
+		return "", fmt.Errorf("add interface %s for %s: %w", ifName, s.subName(), err)
+	}
+	_, err = tx.Exec(ctx, `SELECT spock.sub_alter_interface($1, $2)`, s.subName(), ifName)
+	if err != nil {
+		return "", fmt.Errorf("switch %s to interface %s: %w", s.subName(), ifName, err)
+	}
+	_, err = tx.Exec(ctx, `SELECT spock.node_drop_interface($1, $2)`, s.src.Name, s.originIf)
+	if err != nil {
+		return "", fmt.Errorf("drop old interface %s for %s: %w", s.originIf, s.subName(), err)
+	}
+	return ifName, nil
 }
 
 // missingOrigin returns a subscription's missing origin name and the LSN to

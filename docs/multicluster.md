@@ -6,7 +6,7 @@ Deploying across multiple Kubernetes clusters with pgEdge Distributed requires a
 
 **Network Connectivity:** We must ensure that pgEdge nodes can connect across Kubernetes clusters with cross-cluster DNS using tools such as [Cilium](https://cilium.io/) or [Submariner](https://submariner.io/).
 
-**Certificate Management:** We must ensure that managed users have consistent client certificates across all pgEdge nodes by copying certificates across clusters using different tools.
+**Certificate Management:** We must ensure that managed users have consistent client certificates across all pgEdge nodes, and that each node has a server certificate signed by the same CA, by copying certificates across clusters using different tools.
 
 These domains are well known in the Kubernetes community as part of operating other multi-cluster workloads, and customers often have solutions in place to manage them, so building a single approach into the pgEdge Helm chart doesn’t make sense.
 
@@ -31,6 +31,7 @@ pgEdge:
   appName: pgedge
   initSpock: false
   provisionCerts: true
+  verifyServerCerts: true
   nodes:
     - name: n1
       hostname: n1.example.com           # External hostname for replication
@@ -57,12 +58,16 @@ pgEdge:
   appName: pgedge
   initSpock: true
   provisionCerts: false
+  verifyServerCerts: true
   nodes:
     - name: n2
       hostname: n2.example.com           # External hostname for replication
       internalHostname: pgedge-n2-rw     # Cluster-local service for connectivity checks
       clusterSpec:
         instances: 3
+        certificates:
+          serverTLSSecret: pgedge-n2-server-cert  # Copied from Cluster A
+          serverCASecret: client-ca-key-pair
         postgresql:
           synchronous:
             method: any
@@ -82,14 +87,25 @@ In this example, each node uses an external hostname (e.g., `n1.example.com`) fo
 
     Before deploying Cluster B, the Kubernetes secrets which contain certificates that were issued during Cluster A's deployment must be copied to the new cluster using `kubectl` or another certificate deployment tool.
 
+    Both clusters set `verifyServerCerts` to true. With `externalNodes`, the chart doesn't verify server certificates unless you set it. If you leave it unset in both clusters, Spock connects with `sslmode=require`, Cluster A doesn't issue server certificates, and Cluster B doesn't need the `certificates` settings shown above.
+
+    Cluster A also issues a server certificate for each of its `externalNodes`. Copy those along with the client certificates, keeping their `cnpg.io/reload` label: in this example, `pgedge-n2-server-cert`. Cluster B sets `provisionCerts` to false, so it names that secret in the node's `clusterSpec`, as shown above.
+
+    cert-manager in Cluster A renews the server certificates before they expire. Copy them to Cluster B again after each renewal, or use a tool that keeps them in sync. Otherwise replication to the nodes in Cluster B stops when their old certificates expire.
+
+    Upgrading from a chart version that didn't verify server certificates doesn't change replication unless you set `verifyServerCerts`. To turn verification on, set it to true in Cluster A and upgrade it, copy the server certificates to Cluster B, then set it to true in Cluster B, add the `certificates` settings shown above, and upgrade it. Use the same value in both clusters.
+
     ```shell
     kubectl get secrets
 
-    NAME                 TYPE                DATA   AGE
-    admin-client-cert    kubernetes.io/tls   3      3m43s
-    app-client-cert      kubernetes.io/tls   3      3m43s
-    client-ca-key-pair   kubernetes.io/tls   3      3m46s
-    pgedge-client-cert   kubernetes.io/tls   3      3m45s
+    NAME                            TYPE                DATA   AGE
+    admin-client-cert               kubernetes.io/tls   3      3m43s
+    app-client-cert                 kubernetes.io/tls   3      3m43s
+    client-ca-key-pair              kubernetes.io/tls   3      3m46s
+    pgedge-client-cert              kubernetes.io/tls   3      3m45s
+    pgedge-n1-server-cert           kubernetes.io/tls   3      3m45s
+    pgedge-n2-server-cert           kubernetes.io/tls   3      3m45s
+    streaming-replica-client-cert   kubernetes.io/tls   3      3m45s
     ```
     
 This example assumes you have a cross-cluster DNS solution in place. If you want to simulate this type of deployment in a single Kubernetes cluster, deploying into two separate namespaces should provide a similar experience without needing to handle this aspect.

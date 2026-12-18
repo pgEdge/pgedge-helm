@@ -1,0 +1,26 @@
+pgEdge:
+  appName: pgedge
+  # Set, since a node with its own server TLS turns verification off by default
+  verifyServerCerts: true
+  nodes:
+    - name: n1
+      hostname: 10.0.0.11
+      internalHostname: pgedge-n1-rw
+      clusterSpec:
+        certificates:
+          serverAltDNSNames:
+            - database.example.com
+    - name: n2
+      hostname: pgedge-n2-rw
+      clusterSpec:
+        certificates:
+          serverTLSSecret: my-n2-server-cert
+          serverCASecret: my-server-ca
+    - name: n3
+      hostname: pgedge-n3-rw
+      clusterSpec:
+        certificates:
+          serverCASecret: my-n3-server-ca
+  clusterSpec:
+    storage:
+      size: 1Gi

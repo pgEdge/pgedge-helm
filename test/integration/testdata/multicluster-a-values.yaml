@@ -1,5 +1,6 @@
 pgEdge:
   appName: pgedge
+  verifyServerCerts: true
   provisionCerts: true
   initSpock: false
   nodes:
