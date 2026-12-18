@@ -27,6 +27,15 @@ func TestInitSpockJobGenerated(t *testing.T) {
 	if annotations["helm.sh/hook"] != "post-install,post-upgrade" {
 		t.Errorf("expected post-install,post-upgrade hook, got %q", annotations["helm.sh/hook"])
 	}
+
+	// Server certificates are verified unless the user turns it off.
+	containers, _, _ := unstructured.NestedSlice(job.Object, "spec", "template", "spec", "containers")
+	env, _, _ := unstructured.NestedSlice(containers[0].(map[string]interface{}), "env")
+	for _, e := range env {
+		if e.(map[string]interface{})["name"] == "VERIFY_SERVER_CERTS" {
+			t.Errorf("VERIFY_SERVER_CERTS set by default: %v", e)
+		}
+	}
 }
 
 func TestInitSpockJobSkippedWhenDisabled(t *testing.T) {

@@ -35,6 +35,13 @@ func TestNodesInvalidBootstrapMode(t *testing.T) {
 	}
 }
 
+func TestSSLMaxProtocolBelowTLS13Rejected(t *testing.T) {
+	output := renderTemplateExpectError(t, "invalid-ssl-max-protocol-values.yaml")
+	if !strings.Contains(output, "ssl_max_protocol_version must be TLSv1.3 or unset") {
+		t.Errorf("expected an error about ssl_max_protocol_version, got:\n%s", output)
+	}
+}
+
 // Tests for validate.newNodes in _helpers.tpl.
 // During helm template --is-upgrade, lookup returns empty so all nodes appear new.
 

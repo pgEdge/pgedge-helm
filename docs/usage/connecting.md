@@ -54,27 +54,36 @@ spec:
       readOnly: true
 volumes:
   - name: app-client-cert
-    secret:
-      secretName: app-client-cert
-      items:
-        - key: tls.crt
-          path: tls.crt
-          mode: 0600
-        - key: tls.key
-          path: tls.key
-          mode: 0600
-        - key: ca.crt
-          path: ca.crt
-          mode: 0600
+    projected:
+      sources:
+        - secret:
+            name: app-client-cert
+            items:
+              - key: tls.crt
+                path: tls.crt
+                mode: 0600
+              - key: tls.key
+                path: tls.key
+                mode: 0600
+        - secret:
+            name: client-ca-key-pair
+            items:
+              - key: ca.crt
+                path: ca.crt
+                mode: 0600
 ```
 
-Then, configure your application to use these certificates when connecting to the Postgres database via a DSN using `sslkey` and `sslcert`.
+The CA certificate comes from the `client-ca-key-pair` secret, which cert-manager updates when it renews the CA. The `ca.crt` in `app-client-cert` is a copy from when that certificate was issued, and can expire before the certificate is renewed. List only the `ca.crt` key of `client-ca-key-pair`: the secret also holds the CA's private key. Kubernetes updates the mounted files when the secrets change, so your application should read them again when it opens a new connection.
 
-`host=pgedge-n1-rw dbname=app user=app sslcert=/certificates/app/tls.crt sslkey=/certificates/app/tls.key sslmode=require port=5432`
+Then, configure your application to use these certificates when connecting to the Postgres database via a DSN using `sslkey` and `sslcert`. Set `sslrootcert` to the CA and `sslmode` to `verify-full` to verify the server's certificate and hostname.
+
+`host=pgedge-n1-rw dbname=app user=app sslcert=/certificates/app/tls.crt sslkey=/certificates/app/tls.key sslrootcert=/certificates/app/ca.crt sslmode=verify-full port=5432`
 
 !!! note
-    
-    The current version of the pgEdge Helm chart does not implement server certificate verification, so the `sslmode` in your DSN should be set to `require`.
+
+    Each node's server certificate covers its `hostname`, its `internalHostname`, the CloudNativePG `-rw`, `-r` and `-ro` service names, and any names in `certificates.serverAltDNSNames`. Connections to other names, such as a pod IP, fail with `verify-full`.
+
+    The chart issues these server certificates only when it verifies them, as described in [Certificates](../certificates.md#when-server-certificates-are-verified). Otherwise, unless you configured your own, nodes serve CloudNativePG's own certificate, which isn't signed by this CA, so use `sslmode=require` instead.
 
 ## Connecting with password authentication
 

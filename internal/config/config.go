@@ -30,7 +30,10 @@ type Config struct {
 	AdminUser  string
 	PgEdgeUser string
 	ResetSpock bool
-	Nodes      []Node
+	// VerifyServerCerts is false only when the chart sets
+	// VERIFY_SERVER_CERTS=false.
+	VerifyServerCerts bool
+	Nodes             []Node
 }
 
 // LoadNodes reads node definitions from a YAML file.
@@ -65,17 +68,22 @@ func Load(nodesPath string) (*Config, error) {
 		adminUser = "admin"
 	}
 	resetSpock, _ := strconv.ParseBool(os.Getenv("RESET_SPOCK"))
+	verify, err := strconv.ParseBool(os.Getenv("VERIFY_SERVER_CERTS"))
+	if err != nil {
+		verify = true
+	}
 	nodes, err := LoadNodes(nodesPath)
 	if err != nil {
 		return nil, err
 	}
 	return &Config{
-		AppName:    appName,
-		DBName:     dbName,
-		Namespace:  namespace,
-		AdminUser:  adminUser,
-		PgEdgeUser: "pgedge",
-		ResetSpock: resetSpock,
-		Nodes:      nodes,
+		AppName:           appName,
+		DBName:            dbName,
+		Namespace:         namespace,
+		AdminUser:         adminUser,
+		PgEdgeUser:        "pgedge",
+		ResetSpock:        resetSpock,
+		VerifyServerCerts: verify,
+		Nodes:             nodes,
 	}, nil
 }

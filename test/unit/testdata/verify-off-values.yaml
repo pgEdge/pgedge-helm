@@ -1,0 +1,13 @@
+pgEdge:
+  appName: pgedge
+  verifyServerCerts: false
+  nodes:
+    - name: n1
+      hostname: pgedge-n1-rw
+      clusterSpec:
+        postgresql:
+          parameters:
+            ssl_max_protocol_version: TLSv1.2
+  clusterSpec:
+    storage:
+      size: 1Gi

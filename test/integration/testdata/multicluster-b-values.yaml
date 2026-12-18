@@ -1,11 +1,16 @@
 pgEdge:
   appName: pgedge
+  verifyServerCerts: true
   provisionCerts: false
   initSpock: true
   nodes:
     - name: n2
       hostname: pgedge-n2-rw.mc-cluster-b.svc.cluster.local
       internalHostname: pgedge-n2-rw
+      clusterSpec:
+        certificates:
+          serverTLSSecret: pgedge-n2-server-cert
+          serverCASecret: client-ca-key-pair
   externalNodes:
     - name: n1
       hostname: pgedge-n1-rw.mc-cluster-a.svc.cluster.local

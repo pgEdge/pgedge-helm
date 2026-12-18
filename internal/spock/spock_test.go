@@ -830,17 +830,20 @@ func TestSubscriptionStatus(t *testing.T) {
 		name         string
 		enabled      bool
 		originExists bool
+		dsnChanged   bool
 		wantUpdate   bool
 		wantReason   string
 	}{
-		{"healthy", true, true, false, ""},
-		{"disabled", false, true, true, "subscription is disabled"},
-		{"origin missing after pg_upgrade", true, false, true, "replication origin missing"},
-		{"disabled and origin missing", false, false, true, "subscription is disabled; replication origin missing"},
+		{"healthy", true, true, false, false, ""},
+		{"disabled", false, true, false, true, "subscription is disabled"},
+		{"origin missing after pg_upgrade", true, false, false, true, "replication origin missing"},
+		{"disabled and origin missing", false, false, false, true, "subscription is disabled; replication origin missing"},
+		{"connection string changed", true, true, true, true, "provider connection string changed"},
+		{"all three", false, false, true, true, "subscription is disabled; replication origin missing; provider connection string changed"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			got := subscriptionStatus(tc.enabled, tc.originExists)
+			got := subscriptionStatus(tc.enabled, tc.originExists, tc.dsnChanged)
 			if !got.Exists {
 				t.Error("Exists = false, want true")
 			}

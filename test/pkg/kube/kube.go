@@ -95,13 +95,14 @@ func (k *Kubectl) WaitForDelete(resource, labelSelector string, timeout time.Dur
 
 // ConnectWithCert creates a temporary pod to connect to a PostgreSQL service
 // using TLS client certificate authentication from a Kubernetes secret.
-// The secret must contain tls.crt and tls.key.
+// The secret must contain tls.crt and tls.key. The CA certificate comes from
+// the client-ca-key-pair secret, as the connecting docs describe.
 // The command is specified in the container override to bypass the postgres entrypoint.
 func (k *Kubectl) ConnectWithCert(service, certSecret, user, db, sql string) (string, error) {
 	podName := fmt.Sprintf("cert-test-%s", user)
 
 	connStr := fmt.Sprintf(
-		"host=%s port=5432 dbname=%s user=%s sslmode=require sslcert=/certs/tls.crt sslkey=/certs/tls.key",
+		"host=%s port=5432 dbname=%s user=%s sslmode=verify-full sslrootcert=/certs/ca.crt sslcert=/certs/tls.crt sslkey=/certs/tls.key",
 		service, db, user,
 	)
 
@@ -110,9 +111,16 @@ func (k *Kubectl) ConnectWithCert(service, certSecret, user, db, sql string) (st
 			"volumes": []map[string]any{
 				{
 					"name": "certs",
-					"secret": map[string]any{
-						"secretName":  certSecret,
+					"projected": map[string]any{
 						"defaultMode": 384,
+						"sources": []map[string]any{
+							{"secret": map[string]any{"name": certSecret, "items": []map[string]any{
+								{"key": "tls.crt", "path": "tls.crt"}, {"key": "tls.key", "path": "tls.key"},
+							}}},
+							{"secret": map[string]any{"name": "client-ca-key-pair", "items": []map[string]any{
+								{"key": "ca.crt", "path": "ca.crt"},
+							}}},
+						},
 					},
 				},
 			},
@@ -142,6 +150,14 @@ func (k *Kubectl) ConnectWithCert(service, certSecret, user, db, sql string) (st
 		"--image=postgres:17", "--overrides", string(overridesJSON))
 
 	return k.run(args...)
+}
+
+// PatchStatus applies a JSON merge patch to the status subresource of a
+// resource, for example to trigger a cert-manager renewal like cmctl renew.
+func (k *Kubectl) PatchStatus(resource, name, patch string) error {
+	args := append(k.baseArgs(), "patch", resource, name, "--subresource", "status", "--type", "merge", "-p", patch)
+	_, err := k.run(args...)
+	return err
 }
 
 // CreateNamespace creates a Kubernetes namespace.

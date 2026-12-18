@@ -41,6 +41,67 @@
   {{- end -}}
 {{- end -}}
 
+{{- /* Spock and init-spock require TLS 1.3 when they verify server
+       certificates, so a lower maximum would stop the nodes from connecting
+       to each other */ -}}
+{{- with and (include "pgedge.verifyServerCerts" $) (get $merged.postgresql.parameters "ssl_max_protocol_version") -}}
+  {{- if has (lower (trim (toString .))) (list "tlsv1" "tlsv1.1" "tlsv1.2") -}}
+    {{- fail (printf "node %s: ssl_max_protocol_version must be TLSv1.3 or unset, since Spock and init-spock require TLS 1.3 (or set pgEdge.verifyServerCerts to false)" $node.name) -}}
+  {{- end -}}
+{{- end -}}
+
+{{- /* Serve the certificate the chart issues, signed by its CA, so peers can
+       verify this node with sslmode=verify-full, unless the user configured
+       server TLS (either setting) themselves. With provisionCerts off the
+       chart issues no certificate, so leave server TLS to the user: pointing
+       at a secret that doesn't exist would stop the pods from starting. */ -}}
+{{- if not (hasKey $merged "certificates") -}}
+  {{- $_ := set $merged "certificates" (dict) -}}
+{{- end -}}
+{{- if and $.Values.pgEdge.provisionCerts (include "pgedge.verifyServerCerts" $) (not (or $merged.certificates.serverTLSSecret $merged.certificates.serverCASecret)) -}}
+  {{- $_ := set $merged.certificates "serverTLSSecret" (printf "%s-%s-server-cert" $.Values.pgEdge.appName $node.name) -}}
+  {{- $_ := set $merged.certificates "serverCASecret" ($merged.certificates.clientCASecret | default "client-ca-key-pair") -}}
+  {{- /* The chart's certificate includes these names, and CloudNativePG
+         rejects them alongside serverTLSSecret */ -}}
+  {{- $_ := unset $merged.certificates "serverAltDNSNames" -}}
+{{- end -}}
+
+{{- /* Spock verifies servers against pgedge/certificates/ca.crt. Project it
+       from the client CA secret, which cert-manager updates when it renews
+       the CA. The ca.crt in a client certificate secret is a copy from when
+       that certificate was issued: it isn't updated when the CA renews, and
+       its CA certificate can expire before the client certificate renews.
+       Only ca.crt is projected, never the CA's key. This also applies while
+       verification is off if the chart issues the certificates, so turning
+       verification on or off doesn't restart the pods. */ -}}
+{{- if or $.Values.pgEdge.provisionCerts (include "pgedge.verifyServerCerts" $) -}}
+  {{- $caSecret := $merged.certificates.clientCASecret | default "client-ca-key-pair" -}}
+  {{- $pvt := $merged.projectedVolumeTemplate | default dict -}}
+  {{- $sources := list -}}
+  {{- range $src := ($pvt.sources | default list) -}}
+    {{- $items := list -}}
+    {{- if and (kindIs "map" $src) (hasKey $src "secret") (hasKey $src.secret "items") -}}
+      {{- range $it := $src.secret.items -}}
+        {{- if ne (toString $it.path) "pgedge/certificates/ca.crt" -}}
+          {{- $items = append $items $it -}}
+        {{- end -}}
+      {{- end -}}
+      {{- /* a secret source without items would project every key */ -}}
+      {{- if $items -}}
+        {{- $copy := deepCopy $src -}}
+        {{- $_ := set $copy.secret "items" $items -}}
+        {{- $sources = append $sources $copy -}}
+      {{- end -}}
+    {{- else -}}
+      {{- $sources = append $sources $src -}}
+    {{- end -}}
+  {{- end -}}
+  {{- $ca := dict "key" "ca.crt" "path" "pgedge/certificates/ca.crt" "mode" 384 -}}
+  {{- $sources = append $sources (dict "secret" (dict "name" $caSecret "items" (list $ca))) -}}
+  {{- $_ := set $pvt "sources" $sources -}}
+  {{- $_ := set $merged "projectedVolumeTemplate" $pvt -}}
+{{- end -}}
+
 {{- if gt $i 0 }}
 ---
 {{- end }}
