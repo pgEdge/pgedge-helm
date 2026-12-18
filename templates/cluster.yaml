@@ -115,7 +115,14 @@
   {{- $nameTag := splitList ":" $image -}}
   {{- if and (eq (len $nameTag) 2) (has (first $nameTag) (list "pgedge-postgres" "pgedge-postgres-internal")) -}}
     {{- $major := regexFind "^[0-9]+" (last $nameTag) -}}
-    {{- if and $major (ge (atoi $major) 18) -}}
+    {{- /* During an in-place major upgrade from 16 or 17, pg_upgrade starts
+           the old server with this configuration, which fails on an unknown
+           ssl_groups. So wait until CloudNativePG reports the data directory on
+           18 or later; the next helm upgrade adds it with a reload. 0 means no
+           Cluster yet, or helm template, which can't look it up. */ -}}
+    {{- $live := lookup "postgresql.cnpg.io/v1" "Cluster" $.Release.Namespace (printf "%s-%s" $.Values.pgEdge.appName $node.name) -}}
+    {{- $dataMajor := dig "status" "pgDataImageInfo" "majorVersion" 0 ($live | default dict) | int -}}
+    {{- if and $major (ge (atoi $major) 18) (or (eq $dataMajor 0) (ge $dataMajor 18)) -}}
       {{- $_ := set $merged.postgresql.parameters "ssl_groups" $sslGroups -}}
     {{- end -}}
   {{- end -}}
