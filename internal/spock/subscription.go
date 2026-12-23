@@ -138,6 +138,10 @@ func (s *Subscription) dsn() string {
 func (s *Subscription) Status() resource.Status { return s.status }
 
 func (s *Subscription) Create(ctx context.Context) error {
+	// One new subscription at a time; see subscriptionCreateMu.
+	subscriptionCreateMu.Lock()
+	defer subscriptionCreateMu.Unlock()
+
 	tx, err := s.conn.Begin(ctx)
 	if err != nil {
 		return fmt.Errorf("begin tx for subscription %s: %w", s.subName(), err)
@@ -174,7 +178,7 @@ func (s *Subscription) Create(ctx context.Context) error {
 		return nil
 	}
 
-	_, err = tx.Exec(ctx, `
+	tag, err := tx.Exec(ctx, `
 		SELECT spock.sub_create(
 			subscription_name := $1,
 			provider_dsn := $2,
@@ -204,7 +208,13 @@ func (s *Subscription) Create(ctx context.Context) error {
 		msg += " (with initial sync)"
 	}
 	slog.Info(msg, "sub", s.subName())
-	return nil
+
+	// A subscription with an initial data copy is waited on by its
+	// WaitForSyncEvent, since the copy can take long.
+	if tag.RowsAffected() == 0 || s.sync {
+		return nil
+	}
+	return waitSubscriptionReplicating(ctx, s.conn, s.subName(), subscriptionReadyTimeout)
 }
 
 func (s *Subscription) Update(ctx context.Context) error {
