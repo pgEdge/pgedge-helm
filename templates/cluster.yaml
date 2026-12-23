@@ -102,6 +102,32 @@
   {{- $_ := set $merged "projectedVolumeTemplate" $pvt -}}
 {{- end -}}
 
+{{- /* offer hybrid post-quantum key exchange (pgEdge.sslGroups), unless the
+       user set ssl_groups explicitly. Only for pgEdge Postgres images
+       (pgedge-postgres or pgedge-postgres-internal) tagged 18 or later:
+       PostgreSQL 16 and 17 don't know ssl_groups and won't start with it. The
+       hybrid group needs OpenSSL 3.5+, which older 18.x images don't ship, so
+       the default marks it optional with "?". A digest, a custom image or an
+       image catalog is left alone. */ -}}
+{{- $sslGroups := $.Values.pgEdge.sslGroups | default "" -}}
+{{- if and $sslGroups (not (hasKey $merged.postgresql.parameters "ssl_groups")) -}}
+  {{- $image := last (splitList "/" ($merged.imageName | default "")) -}}
+  {{- $nameTag := splitList ":" $image -}}
+  {{- if and (eq (len $nameTag) 2) (has (first $nameTag) (list "pgedge-postgres" "pgedge-postgres-internal")) -}}
+    {{- $major := regexFind "^[0-9]+" (last $nameTag) -}}
+    {{- /* During an in-place major upgrade from 16 or 17, pg_upgrade starts
+           the old server with this configuration, which fails on an unknown
+           ssl_groups. So wait until CloudNativePG reports the data directory on
+           18 or later; the next helm upgrade adds it with a reload. 0 means no
+           Cluster yet, or helm template, which can't look it up. */ -}}
+    {{- $live := lookup "postgresql.cnpg.io/v1" "Cluster" $.Release.Namespace (printf "%s-%s" $.Values.pgEdge.appName $node.name) -}}
+    {{- $dataMajor := dig "status" "pgDataImageInfo" "majorVersion" 0 ($live | default dict) | int -}}
+    {{- if and $major (ge (atoi $major) 18) (or (eq $dataMajor 0) (ge $dataMajor 18)) -}}
+      {{- $_ := set $merged.postgresql.parameters "ssl_groups" $sslGroups -}}
+    {{- end -}}
+  {{- end -}}
+{{- end -}}
+
 {{- if gt $i 0 }}
 ---
 {{- end }}
