@@ -831,19 +831,22 @@ func TestSubscriptionStatus(t *testing.T) {
 		enabled      bool
 		originExists bool
 		dsnChanged   bool
+		settingUp    bool
 		wantUpdate   bool
 		wantReason   string
 	}{
-		{"healthy", true, true, false, false, ""},
-		{"disabled", false, true, false, true, "subscription is disabled"},
-		{"origin missing after pg_upgrade", true, false, false, true, "replication origin missing"},
-		{"disabled and origin missing", false, false, false, true, "subscription is disabled; replication origin missing"},
-		{"connection string changed", true, true, true, true, "provider connection string changed"},
-		{"all three", false, false, true, true, "subscription is disabled; replication origin missing; provider connection string changed"},
+		{"healthy", true, true, false, false, false, ""},
+		{"disabled", false, true, false, false, true, "subscription is disabled"},
+		{"origin missing after pg_upgrade", true, false, false, false, true, "replication origin missing"},
+		{"disabled and origin missing", false, false, false, false, true, "subscription is disabled; replication origin missing"},
+		{"connection string changed", true, true, true, false, true, "provider connection string changed"},
+		{"all three", false, false, true, false, true, "subscription is disabled; replication origin missing; provider connection string changed"},
+		{"first step not finished after an earlier run", true, true, false, true, true, "subscription not replicating yet"},
+		{"not replicating and connection string changed", true, true, true, true, true, "provider connection string changed; subscription not replicating yet"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			got := subscriptionStatus(tc.enabled, tc.originExists, tc.dsnChanged)
+			got := subscriptionStatus(tc.enabled, tc.originExists, tc.dsnChanged, tc.settingUp)
 			if !got.Exists {
 				t.Error("Exists = false, want true")
 			}
