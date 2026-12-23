@@ -175,7 +175,9 @@ func (s *Subscription) Create(ctx context.Context) error {
 			return fmt.Errorf("commit enable subscription %s: %w", s.subName(), err)
 		}
 		slog.Info("enabled existing disabled subscription", "sub", s.subName())
-		return nil
+		// Enabling starts the subscription's first step, as creating it
+		// does, so wait for it the same way.
+		return waitSubscriptionReplicating(ctx, s.conn, s.subName(), subscriptionReadyTimeout)
 	}
 
 	tag, err := tx.Exec(ctx, `

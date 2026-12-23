@@ -11,8 +11,9 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-// subscriptionCreateMu makes Subscription.Create run one at a time, and a
-// new subscription without a data copy holds it until it replicates.
+// subscriptionCreateMu makes Subscription.Create run one at a time. A
+// subscription it creates without a data copy, or enables after populate
+// created it disabled, holds it until it replicates.
 //
 // A new subscription's first step creates its slot on the provider, and from
 // Spock 5.1.0 that step first pauses the provider's apply workers. When two
