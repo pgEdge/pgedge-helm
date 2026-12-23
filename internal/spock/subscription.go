@@ -36,6 +36,10 @@ type Subscription struct {
 	originExists bool
 	originIf     string // name of the provider interface the subscription uses
 	originDSN    string
+	// settingUp is set for an enabled subscription without a data copy whose
+	// first step hasn't finished, for example after an earlier run timed out
+	// waiting for it. Update waits for it again.
+	settingUp bool
 }
 
 func NewSubscription(src, dst config.Node, dbName, pgedgeUser, slotName string, sync bool, conn *pgxpool.Pool, extraDeps ...resource.Identifier) *Subscription {
@@ -77,15 +81,18 @@ func (s *Subscription) Refresh(ctx context.Context) error {
 	// slot (spock.subscription.sub_slot_name), and the apply worker fails
 	// without it.
 	var isEnabled, originExists bool
+	var workerStatus string
 	err := s.conn.QueryRow(ctx, `
 		SELECT s.sub_enabled,
 		       EXISTS (SELECT 1 FROM pg_replication_origin o WHERE o.roname = s.sub_slot_name),
-		       i.if_name, i.if_dsn
+		       i.if_name, i.if_dsn,
+		       coalesce((SELECT st.status FROM spock.sub_show_status() st
+		                  WHERE st.subscription_name = s.sub_name), '')
 		  FROM spock.subscription s
 		  JOIN spock.node_interface i ON i.if_id = s.sub_origin_if
 		 WHERE s.sub_name = $1`,
 		s.subName(),
-	).Scan(&isEnabled, &originExists, &s.originIf, &s.originDSN)
+	).Scan(&isEnabled, &originExists, &s.originIf, &s.originDSN, &workerStatus)
 	if errors.Is(err, pgx.ErrNoRows) {
 		s.status = resource.Status{Exists: false}
 		return nil
@@ -96,7 +103,10 @@ func (s *Subscription) Refresh(ctx context.Context) error {
 
 	s.enabled = isEnabled
 	s.originExists = originExists
-	s.status = subscriptionStatus(isEnabled, originExists, s.originDSN != s.dsn())
+	// A subscription with a data copy is waited on by its WaitForSyncEvent,
+	// and stays initializing while the copy runs.
+	s.settingUp = isEnabled && !s.sync && workerStatus == "initializing"
+	s.status = subscriptionStatus(isEnabled, originExists, s.originDSN != s.dsn(), s.settingUp)
 	if !originExists {
 		slog.Warn("subscription is missing its replication origin",
 			"sub", s.subName(), "reason", s.status.Reason)
@@ -105,14 +115,15 @@ func (s *Subscription) Refresh(ctx context.Context) error {
 }
 
 // subscriptionStatus returns the status of an existing subscription. A
-// disabled subscription, one whose replication origin is missing, or one
-// whose provider connection string is out of date needs an update.
+// disabled subscription, one whose replication origin is missing, one whose
+// provider connection string is out of date, or one whose first step hasn't
+// finished needs an update.
 //
 // pg_upgrade does not carry Spock's replication origins over, so after an
 // in-place major upgrade every subscription on the upgraded node is missing
 // its origin, and its apply worker fails with "replication origin ... does
 // not exist" until the origin is recreated.
-func subscriptionStatus(enabled, originExists, dsnChanged bool) resource.Status {
+func subscriptionStatus(enabled, originExists, dsnChanged, settingUp bool) resource.Status {
 	var reasons []string
 	if !enabled {
 		reasons = append(reasons, "subscription is disabled")
@@ -124,6 +135,9 @@ func subscriptionStatus(enabled, originExists, dsnChanged bool) resource.Status 
 		// For example, a subscription created before the chart verified
 		// server certificates, or after the provider's hostname changed.
 		reasons = append(reasons, "provider connection string changed")
+	}
+	if settingUp {
+		reasons = append(reasons, "subscription not replicating yet")
 	}
 	if len(reasons) == 0 {
 		return resource.Status{Exists: true}
@@ -291,6 +305,13 @@ func (s *Subscription) Update(ctx context.Context) error {
 	}
 	if newIf != "" {
 		slog.Info("updated subscription connection string", "sub", s.subName(), "interface", newIf)
+	}
+	if s.settingUp {
+		// A subscription a previous run created or enabled but stopped
+		// waiting for. Wait the same way, one at a time.
+		subscriptionCreateMu.Lock()
+		defer subscriptionCreateMu.Unlock()
+		return waitSubscriptionReplicating(ctx, s.conn, s.subName(), subscriptionReadyTimeout)
 	}
 	return nil
 }
