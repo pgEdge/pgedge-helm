@@ -71,7 +71,7 @@ func (s *DisabledSubscription) Create(ctx context.Context) error {
 	}
 	defer tx.Rollback(ctx)
 
-	dsn := nodeDSN(s.src.Hostname, s.dbName, s.pgedgeUser)
+	dsn := nodeDSN(s.src.Hostname, s.src.HostnamePort(), s.dbName, s.pgedgeUser)
 
 	_, err = tx.Exec(ctx, `SELECT spock.repair_mode('True')`)
 	if err != nil {

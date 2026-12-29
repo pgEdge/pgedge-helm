@@ -146,7 +146,7 @@ func subscriptionStatus(enabled, originExists, dsnChanged, settingUp bool) resou
 }
 
 func (s *Subscription) dsn() string {
-	return nodeDSN(s.src.Hostname, s.dbName, s.pgedgeUser)
+	return nodeDSN(s.src.Hostname, s.src.HostnamePort(), s.dbName, s.pgedgeUser)
 }
 
 func (s *Subscription) Status() resource.Status { return s.status }

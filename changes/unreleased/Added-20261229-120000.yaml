@@ -1,0 +1,3 @@
+kind: Added
+body: Added a `port` property on each node, for nodes whose `hostname` reaches PostgreSQL on a port other than 5432, such as a NodePort in a multi-cluster deployment. Spock's DSN and the init-spock job's connections to `hostname` use it; `internalHostname` stays on 5432, and nodes without a port keep the same DSN (#112)
+time: 2026-12-29T12:00:00.000000+00:00

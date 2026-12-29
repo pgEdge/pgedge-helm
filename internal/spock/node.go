@@ -31,13 +31,15 @@ const verifyFullSSL = clientCert + " sslrootcert=/projected/pgedge/certificates/
 // certificates: encrypted, but the server certificate isn't checked.
 const requireSSL = clientCert + " sslmode=require"
 
-// nodeDSN returns the connection string Spock uses to connect to a node.
-func nodeDSN(hostname, dbName, user string) string {
+// nodeDSN returns the connection string Spock uses to connect to a node at
+// hostname and port. With the default port it is the same string as before
+// nodes had a port, so existing subscriptions are left untouched.
+func nodeDSN(hostname string, port int, dbName, user string) string {
 	ssl := verifyFullSSL
 	if !VerifyServerCerts {
 		ssl = requireSSL
 	}
-	return fmt.Sprintf("host=%s dbname=%s user=%s %s port=5432", hostname, dbName, user, ssl)
+	return fmt.Sprintf("host=%s dbname=%s user=%s %s port=%d", hostname, dbName, user, ssl, port)
 }
 
 // SpockNode manages a Spock node on a PostgreSQL instance.
@@ -88,7 +90,7 @@ func (n *SpockNode) Create(ctx context.Context) error {
 	}
 	defer tx.Rollback(ctx)
 
-	dsn := nodeDSN(n.node.Hostname, n.dbName, n.pgedgeUser)
+	dsn := nodeDSN(n.node.Hostname, n.node.HostnamePort(), n.dbName, n.pgedgeUser)
 
 	_, err = tx.Exec(ctx, "SELECT spock.repair_mode('True')")
 	if err != nil {

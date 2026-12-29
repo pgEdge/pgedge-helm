@@ -23,13 +23,14 @@ const (
 	defaultCAPath   = "/certificates/admin/ca.crt"
 )
 
-// connectHost returns the host to use for connectivity checks.
-// Uses internalHostname if set, otherwise falls back to hostname.
-func connectHost(hostname, internalHostname string) string {
+// connectHost returns the host and port to use for connectivity checks.
+// Uses internalHostname on the default port if set, otherwise falls back to
+// hostname on port, the port PostgreSQL listens on at hostname.
+func connectHost(hostname, internalHostname string, port int) (string, int) {
 	if internalHostname != "" {
-		return internalHostname
+		return internalHostname, defaultPort
 	}
-	return hostname
+	return hostname, port
 }
 
 // VerifyServerCerts makes the job verify server certificates. The job sets it
@@ -45,7 +46,7 @@ var VerifyServerCerts = true
 // Spock connects to the hostname and verifies the certificate against it, so
 // checking the same name here makes the job fail before it moves a
 // subscription to a connection string that Spock can't verify.
-func buildConnConfig(host, serverName, dbName, user, certPath, keyPath, caPath string) (*pgx.ConnConfig, error) {
+func buildConnConfig(host string, port int, serverName, dbName, user, certPath, keyPath, caPath string) (*pgx.ConnConfig, error) {
 	cert, err := tls.LoadX509KeyPair(certPath, keyPath)
 	if err != nil {
 		return nil, fmt.Errorf("load TLS client cert: %w", err)
@@ -53,7 +54,7 @@ func buildConnConfig(host, serverName, dbName, user, certPath, keyPath, caPath s
 	if !VerifyServerCerts {
 		cfg, err := pgx.ParseConfig(fmt.Sprintf(
 			"host=%s port=%d dbname=%s user=%s sslmode=require connect_timeout=%d",
-			host, defaultPort, dbName, user, int(connectTimeout.Seconds()),
+			host, port, dbName, user, int(connectTimeout.Seconds()),
 		))
 		if err != nil {
 			return nil, fmt.Errorf("parse connection string: %w", err)
@@ -76,7 +77,7 @@ func buildConnConfig(host, serverName, dbName, user, certPath, keyPath, caPath s
 
 	connStr := fmt.Sprintf(
 		"host=%s port=%d dbname=%s user=%s sslmode=verify-full connect_timeout=%d",
-		host, defaultPort, dbName, user, int(connectTimeout.Seconds()),
+		host, port, dbName, user, int(connectTimeout.Seconds()),
 	)
 	cfg, err := pgx.ParseConfig(connStr)
 	if err != nil {
@@ -93,10 +94,10 @@ func buildConnConfig(host, serverName, dbName, user, certPath, keyPath, caPath s
 	return cfg, nil
 }
 
-// Connect creates a new pgx connection to host, verifying the server
+// Connect creates a new pgx connection to host and port, verifying the server
 // certificate against serverName.
-func Connect(ctx context.Context, host, serverName, dbName, user string) (*pgx.Conn, error) {
-	cfg, err := buildConnConfig(host, serverName, dbName, user, defaultCertPath, defaultKeyPath, defaultCAPath)
+func Connect(ctx context.Context, host string, port int, serverName, dbName, user string) (*pgx.Conn, error) {
+	cfg, err := buildConnConfig(host, port, serverName, dbName, user, defaultCertPath, defaultKeyPath, defaultCAPath)
 	if err != nil {
 		return nil, err
 	}
@@ -105,9 +106,9 @@ func Connect(ctx context.Context, host, serverName, dbName, user string) (*pgx.C
 
 // buildPoolConfig creates a pgxpool config that connects to internalHostname
 // when set and verifies the server certificate against hostname.
-func buildPoolConfig(hostname, internalHostname, dbName, user, certPath, keyPath, caPath string) (*pgxpool.Config, error) {
-	host := connectHost(hostname, internalHostname)
-	connCfg, err := buildConnConfig(host, hostname, dbName, user, certPath, keyPath, caPath)
+func buildPoolConfig(hostname, internalHostname string, port int, dbName, user, certPath, keyPath, caPath string) (*pgxpool.Config, error) {
+	host, hostPort := connectHost(hostname, internalHostname, port)
+	connCfg, err := buildConnConfig(host, hostPort, hostname, dbName, user, certPath, keyPath, caPath)
 	if err != nil {
 		return nil, err
 	}
@@ -120,10 +121,10 @@ func buildPoolConfig(hostname, internalHostname, dbName, user, certPath, keyPath
 }
 
 // ConnectPool creates a new pgxpool connection pool to the node.
-// Uses internalHostname if set, otherwise falls back to hostname.
+// Uses internalHostname if set, otherwise falls back to hostname on port.
 // The pool is safe for concurrent use from multiple goroutines.
-func ConnectPool(ctx context.Context, hostname, internalHostname, dbName, user string) (*pgxpool.Pool, error) {
-	poolCfg, err := buildPoolConfig(hostname, internalHostname, dbName, user, defaultCertPath, defaultKeyPath, defaultCAPath)
+func ConnectPool(ctx context.Context, hostname, internalHostname string, port int, dbName, user string) (*pgxpool.Pool, error) {
+	poolCfg, err := buildPoolConfig(hostname, internalHostname, port, dbName, user, defaultCertPath, defaultKeyPath, defaultCAPath)
 	if err != nil {
 		return nil, err
 	}
@@ -148,13 +149,13 @@ func isCertVerifyError(err error) bool {
 }
 
 // WaitReady polls until PostgreSQL accepts connections on the node.
-// Connects to internalHostname when set, falls back to hostname, and verifies
-// the server certificate against hostname. It gives up early when the server
-// certificate keeps failing verification.
-func WaitReady(ctx context.Context, hostname, internalHostname, dbName, user string) error {
-	host := connectHost(hostname, internalHostname)
+// Connects to internalHostname when set, falls back to hostname on port, and
+// verifies the server certificate against hostname. It gives up early when the
+// server certificate keeps failing verification.
+func WaitReady(ctx context.Context, hostname, internalHostname string, port int, dbName, user string) error {
+	host, hostPort := connectHost(hostname, internalHostname, port)
 	return waitReady(ctx, hostname, func(ctx context.Context) error {
-		conn, err := Connect(ctx, host, hostname, dbName, user)
+		conn, err := Connect(ctx, host, hostPort, hostname, dbName, user)
 		if err == nil {
 			_ = conn.Close(ctx)
 		}

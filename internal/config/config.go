@@ -14,10 +14,17 @@ type NodeBootstrap struct {
 	SourceNode string `yaml:"sourceNode"`
 }
 
+// DefaultPort is the port PostgreSQL listens on when a node sets none.
+const DefaultPort = 5432
+
 // Node represents a pgEdge Spock node from the Helm config.
 type Node struct {
-	Name             string        `yaml:"name"`
-	Hostname         string        `yaml:"hostname"`
+	Name     string `yaml:"name"`
+	Hostname string `yaml:"hostname"`
+	// Port is the port PostgreSQL listens on at Hostname. Zero means
+	// DefaultPort. InternalHostname always uses DefaultPort: it names the
+	// CloudNativePG service, which listens there.
+	Port             int           `yaml:"port"`
 	InternalHostname string        `yaml:"internalHostname"`
 	Bootstrap        NodeBootstrap `yaml:"bootstrap"`
 }
@@ -46,7 +53,20 @@ func LoadNodes(path string) ([]Node, error) {
 	if err := yaml.Unmarshal(data, &nodes); err != nil {
 		return nil, fmt.Errorf("parse nodes config: %w", err)
 	}
+	for _, n := range nodes {
+		if n.Port < 0 || n.Port > 65535 {
+			return nil, fmt.Errorf("node %s: port %d is not between 1 and 65535", n.Name, n.Port)
+		}
+	}
 	return nodes, nil
+}
+
+// HostnamePort returns the port PostgreSQL listens on at Hostname.
+func (n Node) HostnamePort() int {
+	if n.Port == 0 {
+		return DefaultPort
+	}
+	return n.Port
 }
 
 // Load reads the full job configuration from env vars and the node YAML file.
