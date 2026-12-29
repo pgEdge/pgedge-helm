@@ -1,0 +1,14 @@
+pgEdge:
+  appName: pgedge
+  nodes:
+    - name: n1
+      hostname: pgedge-n1.external.example.com
+      port: 30449
+      internalHostname: pgedge-n1-rw
+  externalNodes:
+    - name: n2
+      hostname: pgedge-n2.external.example.com
+      port: 30450
+  clusterSpec:
+    storage:
+      size: 1Gi

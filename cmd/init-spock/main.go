@@ -59,7 +59,7 @@ func run(ctx context.Context) error {
 
 	slog.Info("configuring spock", "nodes", len(cfg.Nodes), "verify_server_certs", cfg.VerifyServerCerts)
 	for _, node := range cfg.Nodes {
-		slog.Info("node", "name", node.Name, "hostname", node.Hostname,
+		slog.Info("node", "name", node.Name, "hostname", node.Hostname, "port", node.HostnamePort(),
 			"bootstrap_mode", node.Bootstrap.Mode)
 	}
 
@@ -71,10 +71,10 @@ func run(ctx context.Context) error {
 	// Step 2: Wait for nodes and establish connection pools
 	conns := make(map[string]*pgxpool.Pool)
 	for _, node := range cfg.Nodes {
-		if err := pg.WaitReady(ctx, node.Hostname, node.InternalHostname, cfg.DBName, cfg.AdminUser); err != nil {
+		if err := pg.WaitReady(ctx, node.Hostname, node.InternalHostname, node.HostnamePort(), cfg.DBName, cfg.AdminUser); err != nil {
 			return err
 		}
-		pool, err := pg.ConnectPool(ctx, node.Hostname, node.InternalHostname, cfg.DBName, cfg.AdminUser)
+		pool, err := pg.ConnectPool(ctx, node.Hostname, node.InternalHostname, node.HostnamePort(), cfg.DBName, cfg.AdminUser)
 		if err != nil {
 			return err
 		}

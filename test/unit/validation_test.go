@@ -52,3 +52,12 @@ func TestUpgradeNewNodeRequiresBootstrapMode(t *testing.T) {
 		t.Errorf("expected 'must specify bootstrap.mode' error, got:\n%s", output)
 	}
 }
+
+func TestNodePortOutOfRange(t *testing.T) {
+	for _, values := range []string{"invalid-node-port-values.yaml", "invalid-external-node-port-values.yaml"} {
+		output := renderTemplateExpectError(t, values)
+		if !strings.Contains(output, "port") {
+			t.Errorf("%s: expected schema validation error about port, got:\n%s", values, output)
+		}
+	}
+}

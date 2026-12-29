@@ -28,7 +28,7 @@ import (
 func TestBuildConnConfig(t *testing.T) {
 	certPath, keyPath, caPath := generateTempCerts(t)
 
-	cfg, err := buildConnConfig("pgedge-n1-rw", "pgedge-n1-rw", "app", "admin", certPath, keyPath, caPath)
+	cfg, err := buildConnConfig("pgedge-n1-rw", defaultPort, "pgedge-n1-rw", "app", "admin", certPath, keyPath, caPath)
 	if err != nil {
 		t.Fatalf("buildConnConfig: %v", err)
 	}
@@ -63,7 +63,7 @@ func TestBuildConnConfig(t *testing.T) {
 }
 
 func TestBuildConnConfigMissingCerts(t *testing.T) {
-	_, err := buildConnConfig("host", "host", "db", "user",
+	_, err := buildConnConfig("host", defaultPort, "host", "db", "user",
 		"/nonexistent/tls.crt", "/nonexistent/tls.key", "/nonexistent/ca.crt")
 	if err == nil {
 		t.Error("expected error for missing cert files")
@@ -72,7 +72,7 @@ func TestBuildConnConfigMissingCerts(t *testing.T) {
 
 func TestBuildConnConfigMissingCA(t *testing.T) {
 	certPath, keyPath, _ := generateTempCerts(t)
-	_, err := buildConnConfig("host", "host", "db", "user", certPath, keyPath, "/nonexistent/ca.crt")
+	_, err := buildConnConfig("host", defaultPort, "host", "db", "user", certPath, keyPath, "/nonexistent/ca.crt")
 	if err == nil {
 		t.Error("expected error for missing CA file")
 	}
@@ -84,7 +84,7 @@ func TestBuildConnConfigEmptyCA(t *testing.T) {
 	if err := os.WriteFile(empty, nil, 0600); err != nil {
 		t.Fatal(err)
 	}
-	_, err := buildConnConfig("host", "host", "db", "user", certPath, keyPath, empty)
+	_, err := buildConnConfig("host", defaultPort, "host", "db", "user", certPath, keyPath, empty)
 	if err == nil {
 		t.Error("expected error for CA file without certificates")
 	}
@@ -133,7 +133,7 @@ func TestTLSConfigVerifiesServer(t *testing.T) {
 			if dial == "" {
 				dial = tt.host
 			}
-			cfg, err := buildConnConfig(dial, tt.host, "app", "admin",
+			cfg, err := buildConnConfig(dial, defaultPort, tt.host, "app", "admin",
 				filepath.Join(dir, "tls.crt"), filepath.Join(dir, "tls.key"), filepath.Join(dir, "ca.crt"))
 			if err != nil {
 				t.Fatalf("buildConnConfig: %v", err)
@@ -161,27 +161,30 @@ func TestTLSConfigVerifiesServer(t *testing.T) {
 }
 
 func TestConnectHost(t *testing.T) {
-	host := connectHost("external", "internal")
-	if host != "internal" {
-		t.Errorf("expected internal, got %q", host)
+	host, port := connectHost("external", "internal", 30449)
+	if host != "internal" || port != defaultPort {
+		t.Errorf("expected internal:%d, got %s:%d", defaultPort, host, port)
 	}
 
-	host = connectHost("external", "")
-	if host != "external" {
-		t.Errorf("expected external, got %q", host)
+	host, port = connectHost("external", "", 30449)
+	if host != "external" || port != 30449 {
+		t.Errorf("expected external:30449, got %s:%d", host, port)
 	}
 }
 
 func TestBuildPoolConfigPrefersInternalHostname(t *testing.T) {
 	certPath, keyPath, caPath := generateTempCerts(t)
 
-	cfg, err := buildPoolConfig("external.example.com", "pgedge-n1-rw",
+	cfg, err := buildPoolConfig("external.example.com", "pgedge-n1-rw", 30449,
 		"app", "admin", certPath, keyPath, caPath)
 	if err != nil {
 		t.Fatalf("buildPoolConfig: %v", err)
 	}
 	if cfg.ConnConfig.Host != "pgedge-n1-rw" {
 		t.Errorf("Host: got %q, want internalHostname pgedge-n1-rw", cfg.ConnConfig.Host)
+	}
+	if cfg.ConnConfig.Port != defaultPort {
+		t.Errorf("Port: got %d, want %d: the hostname's port doesn't apply to internalHostname", cfg.ConnConfig.Port, defaultPort)
 	}
 	if cfg.ConnConfig.TLSConfig.ServerName != "external.example.com" {
 		t.Errorf("ServerName: got %q, want hostname external.example.com", cfg.ConnConfig.TLSConfig.ServerName)
@@ -191,13 +194,16 @@ func TestBuildPoolConfigPrefersInternalHostname(t *testing.T) {
 func TestBuildPoolConfigFallsBackToHostname(t *testing.T) {
 	certPath, keyPath, caPath := generateTempCerts(t)
 
-	cfg, err := buildPoolConfig("external.example.com", "",
+	cfg, err := buildPoolConfig("external.example.com", "", 30449,
 		"app", "admin", certPath, keyPath, caPath)
 	if err != nil {
 		t.Fatalf("buildPoolConfig: %v", err)
 	}
 	if cfg.ConnConfig.Host != "external.example.com" {
 		t.Errorf("Host: got %q, want hostname external.example.com", cfg.ConnConfig.Host)
+	}
+	if cfg.ConnConfig.Port != 30449 {
+		t.Errorf("Port: got %d, want the hostname's port 30449", cfg.ConnConfig.Port)
 	}
 }
 
@@ -323,7 +329,7 @@ func TestBuildConnConfigVerifyOff(t *testing.T) {
 	certPath, keyPath, _ := generateTempCerts(t)
 
 	// No CA file is needed when server certificates aren't verified.
-	cfg, err := buildConnConfig("pgedge-n1-rw", "pgedge-n1-rw", "app", "admin", certPath, keyPath, "/nonexistent/ca.crt")
+	cfg, err := buildConnConfig("pgedge-n1-rw", defaultPort, "pgedge-n1-rw", "app", "admin", certPath, keyPath, "/nonexistent/ca.crt")
 	if err != nil {
 		t.Fatalf("buildConnConfig: %v", err)
 	}
@@ -410,7 +416,7 @@ func TestIsCertVerifyErrorThroughPgx(t *testing.T) {
 				Certificates: []tls.Certificate{{Certificate: [][]byte{tt.cert}, PrivateKey: tt.key}},
 				MinVersion:   tls.VersionTLS13,
 			})
-			cfg, err := buildConnConfig("127.0.0.1", tt.host, "app", "admin",
+			cfg, err := buildConnConfig("127.0.0.1", defaultPort, tt.host, "app", "admin",
 				filepath.Join(dir, "tls.crt"), filepath.Join(dir, "tls.key"), filepath.Join(dir, "ca.crt"))
 			if err != nil {
 				t.Fatal(err)
@@ -434,7 +440,7 @@ func TestIsCertVerifyErrorThroughPgx(t *testing.T) {
 		}
 		port := listenerPort(t, ln)
 		_ = ln.Close()
-		cfg, err := buildConnConfig("127.0.0.1", "pgedge-n1-rw", "app", "admin",
+		cfg, err := buildConnConfig("127.0.0.1", defaultPort, "pgedge-n1-rw", "app", "admin",
 			filepath.Join(dir, "tls.crt"), filepath.Join(dir, "tls.key"), filepath.Join(dir, "ca.crt"))
 		if err != nil {
 			t.Fatal(err)

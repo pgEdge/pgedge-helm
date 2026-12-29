@@ -16,6 +16,7 @@ Instead, the new chart includes a few configuration mechanisms to support multi-
 2. `pgEdge.provisionCerts` - controls whether or not cert-manager certs should be deployed when deploying the chart. Defaults to true
 3. `pgEdge.externalNodes` - allows configuring nodes that are part of the pgEdge Distributed Postgres deployment, but managed externally to this Helm chart. These nodes will be configured in the spock-init job when it runs.
 4. `internalHostname` - an optional property on each node that specifies a cluster-internal hostname for connectivity checks. This is useful when `hostname` is an external IP or DNS name that cannot be routed from within the Kubernetes cluster where the init-spock job runs.
+5. `port` - an optional property on each node that sets the port PostgreSQL listens on at `hostname`, when it isn't `5432`, for example a NodePort. Spock and the init-spock job connect to `hostname` on that port; `internalHostname` stays on `5432`.
 
 In order to apply these to a multi-cluster scenario, you can utilize these configuration elements across deployments in multiple clusters.
 

@@ -45,6 +45,36 @@ func TestLoadNodes(t *testing.T) {
 	}
 }
 
+func TestLoadNodesPort(t *testing.T) {
+	path := writeTemp(t, `
+- name: n1
+  hostname: n1.example.com
+  port: 30449
+  internalHostname: pgedge-n1-rw
+- name: n2
+  hostname: n2.example.com
+`)
+	nodes, err := LoadNodes(path)
+	if err != nil {
+		t.Fatalf("LoadNodes: %v", err)
+	}
+	if got := nodes[0].HostnamePort(); got != 30449 {
+		t.Errorf("n1 HostnamePort: got %d, want 30449", got)
+	}
+	if got := nodes[1].HostnamePort(); got != DefaultPort {
+		t.Errorf("n2 HostnamePort: got %d, want %d", got, DefaultPort)
+	}
+}
+
+func TestLoadNodesInvalidPort(t *testing.T) {
+	for _, port := range []string{"-1", "65536"} {
+		path := writeTemp(t, "- name: n1\n  hostname: n1\n  port: "+port+"\n")
+		if _, err := LoadNodes(path); err == nil {
+			t.Errorf("port %s: expected an error", port)
+		}
+	}
+}
+
 func TestLoadNodesEmpty(t *testing.T) {
 	path := writeTemp(t, "")
 	nodes, err := LoadNodes(path)

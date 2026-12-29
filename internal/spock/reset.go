@@ -148,7 +148,7 @@ func resetNode(ctx context.Context, conn *pgxpool.Pool, node config.Node, cfg *c
 		}
 	}
 
-	dsn := nodeDSN(node.Hostname, cfg.DBName, cfg.PgEdgeUser)
+	dsn := nodeDSN(node.Hostname, node.HostnamePort(), cfg.DBName, cfg.PgEdgeUser)
 	_, err = conn.Exec(ctx, "SELECT spock.node_create($1, $2)", node.Name, dsn)
 	if err != nil {
 		return fmt.Errorf("create spock node on %s: %w", node.Name, err)

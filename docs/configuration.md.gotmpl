@@ -34,6 +34,7 @@ Each node in the `nodes` list supports the following properties:
 | `name` | Yes | Unique identifier for the node (e.g., `n1`, `n2`). Used to derive Kubernetes resource names and Spock node names. |
 | `hostname` | Yes | The externally routable hostname for the node. This is stored in Spock's DSN and used by other nodes for replication connections. |
 | `internalHostname` | No | An optional cluster-internal hostname used for connectivity checks during initialization. When specified, the init-spock job uses this address to verify the node is accepting connections, while still using `hostname` for replication DSNs. Useful in multi-cluster deployments where `hostname` may be an external IP not routable from within the cluster. |
+| `port` | No | The port PostgreSQL listens on at `hostname`. Defaults to `5432`. Stored in Spock's DSN and used by the init-spock job when it connects to `hostname`. Useful in multi-cluster deployments where `hostname` reaches the node through a NodePort or a load balancer on another port. `internalHostname` always uses `5432`. |
 | `ordinal` | No | Override the automatically derived node ordinal used for `snowflake.node` and `lolor.node` configuration. |
 | `clusterSpec` | No | Node-specific CloudNativePG Cluster configuration that overrides the global `clusterSpec`. |
 

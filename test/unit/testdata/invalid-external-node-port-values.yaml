@@ -1,0 +1,9 @@
+pgEdge:
+  appName: pgedge
+  nodes:
+    - name: n1
+      hostname: pgedge-n1-rw
+  externalNodes:
+    - name: n2
+      hostname: pgedge-n2.example.com
+      port: 0

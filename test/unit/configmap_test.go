@@ -98,3 +98,27 @@ func TestConfigMapInternalHostname(t *testing.T) {
 		t.Error("ConfigMap missing internalHostname pgedge-n2-rw")
 	}
 }
+
+func TestConfigMapNodePort(t *testing.T) {
+	objects := renderTemplate(t, "node-port-values.yaml")
+	cm := findByKindAndName(objects, "ConfigMap", "pgedge-config")
+
+	if cm == nil {
+		t.Fatal("pgedge-config ConfigMap not found")
+	}
+
+	data, found, _ := unstructured.NestedStringMap(cm.Object, "data")
+	if !found {
+		t.Fatal("ConfigMap has no data")
+	}
+
+	nodes := data["nodes"]
+
+	// The init-spock job reads each node's port from here, for nodes in
+	// this release and external nodes alike.
+	for _, port := range []string{"port: 30449", "port: 30450"} {
+		if !strings.Contains(nodes, port) {
+			t.Errorf("ConfigMap missing %q", port)
+		}
+	}
+}
