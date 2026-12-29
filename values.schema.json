@@ -16,6 +16,7 @@
               "name": { "type": "string" },
               "hostname": { "type": "string" },
               "internalHostname": { "type": "string" },
+              "port": { "type": "integer", "minimum": 1, "maximum": 65535 },
               "bootstrap": {
                 "type": "object",
                 "properties": {
@@ -26,6 +27,15 @@
               }
             },
             "required": ["name", "hostname"]
+          }
+        },
+        "externalNodes": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "port": { "type": "integer", "minimum": 1, "maximum": 65535 }
+            }
           }
         }
       }
