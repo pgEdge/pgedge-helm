@@ -40,6 +40,9 @@ pgEdge:
   # Override this for local development or to use a custom image.
   initSpockImageName: ""
   initSpockJobConfig:
+    # -- Secrets to pull the init-spock image from a private registry, for an `initSpockImageName` there.
+    # Example: `[{name: regcred}]`. Learn more at https://kubernetes.io/docs/tasks/configure-pod-container/pull-image-private-registry/
+    imagePullSecrets: []
     # -- Pod Security context for the init-spock job. Set to a Restricted profile by default.
     # Learn more at https://kubernetes.io/docs/concepts/security/pod-security-standards/
     podSecurityContext:

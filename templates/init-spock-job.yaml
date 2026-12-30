@@ -14,6 +14,10 @@ spec:
   template:
     spec:
       serviceAccountName: {{ .Values.pgEdge.appName }}-init-spock
+      {{- with .Values.pgEdge.initSpockJobConfig.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
       restartPolicy: Never
       containers:
       - name: {{ .Values.pgEdge.appName }}-init-spock
