@@ -280,3 +280,29 @@ func TestSecurityContextCustomOverride(t *testing.T) {
 		t.Errorf("expected readOnlyRootFilesystem=false, got %v (found=%v)", readOnly, found)
 	}
 }
+
+func TestInitSpockJobImagePullSecrets(t *testing.T) {
+	jobs := filterByKind(renderTemplate(t, "image-pull-secrets-values.yaml"), "Job")
+	if len(jobs) != 1 {
+		t.Fatalf("expected 1 Job, got %d", len(jobs))
+	}
+	secrets, found, _ := unstructured.NestedSlice(jobs[0].Object,
+		"spec", "template", "spec", "imagePullSecrets")
+	if !found || len(secrets) != 1 {
+		t.Fatalf("expected 1 imagePullSecret, got %v", secrets)
+	}
+	if name := secrets[0].(map[string]interface{})["name"]; name != "regcred" {
+		t.Errorf("expected imagePullSecret regcred, got %v", name)
+	}
+}
+
+func TestInitSpockJobNoImagePullSecretsByDefault(t *testing.T) {
+	jobs := filterByKind(renderTemplate(t, "distributed-values.yaml"), "Job")
+	if len(jobs) != 1 {
+		t.Fatalf("expected 1 Job, got %d", len(jobs))
+	}
+	if _, found, _ := unstructured.NestedSlice(jobs[0].Object,
+		"spec", "template", "spec", "imagePullSecrets"); found {
+		t.Error("expected no imagePullSecrets by default")
+	}
+}

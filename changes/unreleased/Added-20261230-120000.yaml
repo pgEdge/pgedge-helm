@@ -1,0 +1,3 @@
+kind: Added
+body: Added `initSpockJobConfig.imagePullSecrets`, so the init-spock job can pull an `initSpockImageName` from a private registry. The job runs under a ServiceAccount the chart creates, so the secret could not be attached there instead
+time: 2026-12-30T12:00:00.000000+00:00
