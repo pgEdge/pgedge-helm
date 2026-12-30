@@ -1,0 +1,3 @@
+kind: Fixed
+body: Fixed restoring a node from a backup when the chart is applied with server-side apply (Argo CD, Flux, `kubectl apply --server-side`). A node that sets `bootstrap.initdb` to `null` next to `recovery`, as the adding nodes guide shows, kept that `null` in the rendered Cluster, and server-side apply rejected it (`spec.bootstrap.initdb ... must be of type object`). The chart now leaves null keys of a node's `bootstrap` out of the Cluster
+time: 2026-12-30T18:00:00.000000+00:00

@@ -222,6 +222,37 @@ func TestFailoverSlotsDatabaseRecoveryNode(t *testing.T) {
 	}
 }
 
+// A node restored from a backup replaces the default initdb with recovery
+// by setting initdb to null. The key must be absent from the Cluster, not
+// null: server-side apply rejects null for bootstrap.initdb, an object.
+func TestRecoveryNodeDropsNullInitdb(t *testing.T) {
+	objects := renderTemplate(t, "recovery-node-values.yaml")
+
+	restored := findByKindAndName(objects, "Cluster", "pgedge-n2")
+	if restored == nil {
+		t.Fatal("pgedge-n2 Cluster not found")
+	}
+	bootstrap, found, _ := unstructured.NestedMap(restored.Object, "spec", "bootstrap")
+	if !found {
+		t.Fatal("expected pgedge-n2 spec.bootstrap to be set")
+	}
+	if _, present := bootstrap["initdb"]; present {
+		t.Errorf("expected bootstrap.initdb to be absent, got %v", bootstrap["initdb"])
+	}
+	if got := getNestedString(restored, "spec", "bootstrap", "recovery", "source"); got != "pgedge-n1" {
+		t.Errorf("expected bootstrap.recovery.source=%q, got %q", "pgedge-n1", got)
+	}
+
+	// The other node keeps the default initdb.
+	initdb := findByKindAndName(objects, "Cluster", "pgedge-n1")
+	if initdb == nil {
+		t.Fatal("pgedge-n1 Cluster not found")
+	}
+	if got := getNestedString(initdb, "spec", "bootstrap", "initdb", "database"); got != "app" {
+		t.Errorf("expected pgedge-n1 bootstrap.initdb.database=%q, got %q", "app", got)
+	}
+}
+
 func TestFailoverSlotsDatabaseExplicitOverride(t *testing.T) {
 	objects := renderTemplate(t, "failover-slots-database-override-values.yaml")
 	cluster := findByKindAndName(objects, "Cluster", "pgedge-n1")
