@@ -6,6 +6,19 @@
 {{- $spec    := (default dict $node.clusterSpec) -}}
 {{- $merged  := mergeOverwrite (deepCopy $defaults) $spec -}}
 
+{{- /* A node replaces the default bootstrap method by setting it to null
+       (initdb: null next to recovery). mergeOverwrite copies that nil into the
+       map instead of deleting the key, and server-side apply (Argo CD, Flux,
+       kubectl apply --server-side) rejects null for an object field, so the
+       Cluster is refused. Drop the null keys of bootstrap instead. */ -}}
+{{- if kindIs "map" $merged.bootstrap -}}
+  {{- range $key, $value := $merged.bootstrap -}}
+    {{- if kindIs "invalid" $value -}}
+      {{- $_ := unset $merged.bootstrap $key -}}
+    {{- end -}}
+  {{- end -}}
+{{- end -}}
+
 {{- /* derive ordinal */ -}}
 {{- $ord := "" -}}
 {{- if hasKey $node "ordinal" -}}
